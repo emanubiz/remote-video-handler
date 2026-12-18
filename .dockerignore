@@ -1,7 +1,29 @@
-node_modules
+# Dependencies are installed inside the image
+**/node_modules
+
+# Build outputs are produced inside the image
+**/build
+server/static/admin-frontend
+server/static/client-webapp
+
+# Videos are mounted as a volume at runtime (see docs/DEPLOYMENT.md)
+server/static/videos
+
+# Certificates / keys: generated at first start or mounted as a volume
+cert
+**/*.pem
+**/*.key
+**/*.crt
+
+# Secrets and local config
+.env
+.env.*
+
+# VCS, docs, logs, OS noise
 .git
 .gitignore
-npm-debug.log
-.env
+docs
+npm-debug.log*
+*.log
 .DS_Store
 *.tar

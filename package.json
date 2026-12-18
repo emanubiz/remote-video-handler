@@ -14,7 +14,7 @@
     "clean:build": "rimraf server/static/client-webapp server/static/admin-frontend",
     "copy:client": "node -e \"require('fs').cpSync('client-webapp/build', 'server/static/client-webapp', {recursive: true, force: true})\"",
     "copy:admin": "node -e \"require('fs').cpSync('admin-frontend/build', 'server/static/admin-frontend', {recursive: true, force: true})\"",
-    "client:build": "set PUBLIC_URL=/client&& npm run build --prefix client-webapp && npm run copy:client",
+    "client:build": "npm run build --prefix client-webapp && npm run copy:client",
     "admin:build": "npm run build --prefix admin-frontend && npm run copy:admin",
     "build:all": "npm run clean:build && npm run client:build && npm run admin:build",
     "start": "npm run build:all && concurrently \"npm run server\" \"npm run start:bridge\""

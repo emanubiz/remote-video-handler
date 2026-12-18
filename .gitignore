@@ -1,12 +1,35 @@
-/node_modules
-/admin-frontend/node_modules
-/admin-frontend/build
-/client-webapp/build
-/client-webapp/node_modules
-/server/static/videos
-/server/static/admin-frontend
-/server/static/client-webapp
-/remote-video-handler.tar
-/.env
-/cert/server.crt
-/cert/server.key
+# Dependencies
+node_modules/
+
+# Frontend builds (CRA output and the copies served by Express)
+admin-frontend/build/
+client-webapp/build/
+server/static/admin-frontend/
+server/static/client-webapp/
+
+# Media: video files are local content, never committed.
+# The folder itself is kept (the server lists it at startup).
+server/static/videos/*
+!server/static/videos/.gitkeep
+
+# TLS certificates and private keys (generated at first start)
+cert/
+*.pem
+*.key
+*.crt
+
+# Environment files (only the example is tracked)
+.env
+.env.*
+!.env.example
+
+# Logs and OS / editor noise
+npm-debug.log*
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Docker image exports
+*.tar
