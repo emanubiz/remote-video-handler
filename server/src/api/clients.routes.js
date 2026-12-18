@@ -1,10 +1,10 @@
 const express = require('express');
+const clientsService = require('../services/clients.service');
+
 const router = express.Router();
-const clientsService = require('../services/clients.service'); 
 
 router.get('/clients', (req, res) => {
-    const clientsList = clientsService.getClientsListForApi();
-    res.json(clientsList);
+    res.json(clientsService.getClientsListForApi());
 });
 
 module.exports = router;

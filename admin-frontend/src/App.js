@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import './App.css';
 
-const SERVER_URL = process.env.NODE_ENV === 'production'
-    ? window.location.origin
-    : 'http://localhost:3000';
+// In production the admin is served by the same server it talks to.
+// In development (CRA dev server on another port) it points to the HTTPS
+// server; override with REACT_APP_SERVER_URL.
+const SERVER_URL = process.env.REACT_APP_SERVER_URL
+    || (process.env.NODE_ENV === 'production' ? window.location.origin : 'https://localhost:3000');
 
 function App() {
 
@@ -21,13 +23,16 @@ function App() {
             const response = await fetch(`${SERVER_URL}/api/videos`);
             const data = await response.json();
             setVideos(data);
-            if (data.length > 0 && !selectedVideoId) {
-                setSelectedVideoId(data[0].id);
+            // Functional update: no dependency on selectedVideoId, so this callback
+            // (and the socket effect that uses it) is created only once instead of
+            // reconnecting the socket every time the global video changes.
+            if (data.length > 0) {
+                setSelectedVideoId(prev => prev || data[0].id);
             }
         } catch (error) {
             console.error('[ADMIN] Errore nel recuperare la lista dei video:', error);
         }
-    }, [selectedVideoId]);
+    }, []);
 
     const fetchClients = useCallback(async () => {
         try {

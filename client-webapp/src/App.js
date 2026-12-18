@@ -62,11 +62,16 @@ function App() {
     }, [clientId, nickname]);
 
     const enterFullscreen = useCallback(() => {
+        // Already fullscreen: nothing to do (avoids a request on every tap).
+        if (document.fullscreenElement || document.webkitFullscreenElement) return;
         const elem = document.documentElement;
-        if (elem.requestFullscreen) elem.requestFullscreen();
-        else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen();
-        else if (elem.msRequestFullscreen) elem.msRequestFullscreen();
-        console.log('[CLIENT] Entrato in modalità Fullscreen.');
+        const request = elem.requestFullscreen || elem.webkitRequestFullscreen || elem.msRequestFullscreen;
+        if (!request) return;
+        // requestFullscreen returns a Promise in modern browsers and rejects when the
+        // gesture is not allowed (e.g. some touchstart events): don't leave it unhandled.
+        Promise.resolve(request.call(elem))
+            .then(() => console.log('[CLIENT] Entrato in modalità Fullscreen.'))
+            .catch(e => console.warn('[CLIENT] Fullscreen non consentito:', e.message));
     }, []);
 
     const preloadVideos = useCallback(async () => {
@@ -169,7 +174,7 @@ function App() {
                 case 'changeVideoAndPlay':
                     if (videoId !== currentVideoIdRef.current || videoFilename !== currentVideoFilenameRef.current) {
                         setCurrentVideoId(videoId);
-setCurrentVideoFilename(videoFilename);
+                        setCurrentVideoFilename(videoFilename);
                         console.log(`[CLIENT] Cambio video a: ${videoFilename} e avvio riproduzione.`);
                         clientStateChanged = true;
                         shouldAutoplayAfterLoad.current = true;
@@ -254,7 +259,8 @@ setCurrentVideoFilename(videoFilename);
 
     useEffect(() => {
         if (videoRef.current && currentVideoFilename) {
-            const videoSrc = `${SERVER_URL}/videos/${currentVideoFilename}`;
+            // Encode the name: files with spaces, '#' or '?' must still resolve.
+            const videoSrc = `${SERVER_URL}/videos/${encodeURIComponent(currentVideoFilename)}`;
             if (videoRef.current.src !== videoSrc) {
                 videoRef.current.src = videoSrc;
                 videoRef.current.load();
@@ -325,7 +331,7 @@ setCurrentVideoFilename(videoFilename);
                         value={pendingNickname}
                         onChange={(e) => setPendingNickname(e.target.value)}
                         placeholder="Es: Il tuo nickname"
-                        onKeyPress={(e) => {
+                        onKeyDown={(e) => {
                             if (e.key === 'Enter') handleConnect();
                         }}
                     />

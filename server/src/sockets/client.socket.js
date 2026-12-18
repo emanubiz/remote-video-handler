@@ -1,31 +1,59 @@
-const clientsService = require('../services/clients.service'); 
+const clientsService = require('../services/clients.service');
+const videosService = require('../services/videos.service');
+const protocol = require('../protocol');
+const log = require('../utils/logger').createLogger('SOCKET');
+
+// Wraps a handler so that an exception can never crash the process:
+// in Socket.IO a throw inside a listener becomes an uncaught exception.
+const safe = (event, socket, handler) => (...args) => {
+    try {
+        handler(...args);
+    } catch (err) {
+        log.error(`Errore nell'handler "${event}" (socket ${socket.id}):`, err);
+    }
+};
+
+const broadcastClientList = (io) => {
+    io.emit('clientListUpdate', clientsService.getClientsListForApi());
+};
 
 module.exports = (io, socket) => {
-    socket.on('registerClient', ({ suggestedId, nickname }) => {
+    socket.on('registerClient', safe('registerClient', socket, (payload) => {
+        const result = protocol.validateRegisterClient(payload);
+        if (!result.ok) {
+            log.warn(`registerClient ignorato da ${socket.id}: ${result.error}`);
+            return;
+        }
+        const { suggestedId, nickname } = result.value;
+
         let clientIdToRegister = suggestedId;
         let finalNickname = nickname;
-    
-        // Verifica se l'ID è nullo/vuoto o già connesso
+
+        // Missing/invalid id, or id already bound to a connected socket: generate a new one.
         if (!suggestedId || clientsService.isClientIdAlreadyConnected(suggestedId)) {
             clientIdToRegister = `client-${Math.random().toString(36).substring(2, 11)}`;
-            console.warn(`[SERVER] ID suggerito "${suggestedId}" non valido o già in uso. Generato nuovo ID: ${clientIdToRegister}`);
+            if (suggestedId) {
+                log.warn(`ID suggerito "${suggestedId}" già in uso da un client connesso. Generato nuovo ID: ${clientIdToRegister}`);
+            } else {
+                log.info(`Nuovo client senza ID salvato. Generato ID: ${clientIdToRegister}`);
+            }
         }
-    
-        // Verifica se il nickname è già in uso da un client connesso
+
+        // Nickname already used by a connected client: add a random suffix.
         if (clientsService.isNicknameInUse(finalNickname)) {
             const originalNickname = finalNickname;
             finalNickname = `${finalNickname}-${Math.floor(Math.random() * 1000)}`;
-            console.warn(`[SERVER] Nickname "${originalNickname}" già in uso. Nuovo nickname: ${finalNickname}`);
-            socket.emit('nicknameUpdated', finalNickname); // Notifica il client del nuovo nickname
+            log.warn(`Nickname "${originalNickname}" già in uso. Nuovo nickname: ${finalNickname}`);
+            socket.emit('nicknameUpdated', finalNickname);
         }
-    
+
         const clientCurrentState = clientsService.registerClient(clientIdToRegister, socket.id, finalNickname);
-        io.emit('clientListUpdate', clientsService.getClientsListForApi());
-        
+        broadcastClientList(io);
+
         socket.emit('videoCommand', {
             command: 'updateState',
             clientId: clientIdToRegister,
-            nickname: finalNickname, // Invia anche il nickname
+            nickname: finalNickname,
             videoId: clientCurrentState.currentVideoId,
             videoFilename: clientCurrentState.currentVideoFilename,
             opacity: clientCurrentState.opacity,
@@ -33,51 +61,63 @@ module.exports = (io, socket) => {
             downloadProgress: clientCurrentState.downloadProgress,
             clientVideoStatus: clientCurrentState.clientVideoStatus
         });
-        console.log(`[SERVER] Inviato stato iniziale a ${clientIdToRegister} (${finalNickname}). Video: ${clientCurrentState.currentVideoFilename || 'Nessuno'}`);
-    });
-    socket.on('clientStatusUpdate', (clientId, statusUpdate) => {
-        clientsService.updateClientStatus(clientId, statusUpdate);
-        io.emit('clientListUpdate', clientsService.getClientsListForApi());
-    });
+        log.info(`Inviato stato iniziale a ${clientIdToRegister} (${finalNickname}). Video: ${clientCurrentState.currentVideoFilename || 'Nessuno'}`);
+    }));
 
-    socket.on('requestAdminStateSync', () => {
-        console.log(`[SERVER] Ricevuta richiesta di sync dallo socket ${socket.id}. Invio stato aggiornato.`);
+    socket.on('clientStatusUpdate', safe('clientStatusUpdate', socket, (clientId, statusUpdate) => {
+        // Only the socket currently bound to a client may update it.
+        const client = clientsService.getClientById(clientId);
+        if (!client || client.socketId !== socket.id) {
+            log.debug(`clientStatusUpdate ignorato: ${socket.id} non è il socket di "${clientId}"`);
+            return;
+        }
+        clientsService.updateClientStatus(clientId, protocol.sanitizeStatusUpdate(statusUpdate));
+        broadcastClientList(io);
+    }));
+
+    socket.on('requestAdminStateSync', safe('requestAdminStateSync', socket, () => {
+        log.debug(`Richiesta di sync dal socket ${socket.id}`);
         socket.emit('clientListUpdate', clientsService.getClientsListForApi());
-    });
+    }));
 
-    socket.on('requestVideoList', () => {
-        console.log(`[SERVER] Ricevuta richiesta lista video da socket ${socket.id}.`);
-        const videoList = clientsService.getAvailableVideos();
-        socket.emit('videoListUpdate', videoList);
-    });
+    socket.on('requestVideoList', safe('requestVideoList', socket, () => {
+        log.debug(`Richiesta lista video dal socket ${socket.id}`);
+        socket.emit('videoListUpdate', videosService.listVideosSync());
+    }));
 
-    socket.on('adminCommand', ({ targetClientId, command, videoId, videoFilename, opacity }) => {
-        console.log(`[SERVER] Comando admin ricevuto: "${command}" per ${targetClientId || 'tutti i client'} | Video: ${videoId} | Opacità: ${opacity}`);
+    socket.on('adminCommand', safe('adminCommand', socket, (payload) => {
+        const result = protocol.validateAdminCommand(payload);
+        if (!result.ok) {
+            log.warn(`adminCommand ignorato da ${socket.id}: ${result.error}`);
+            return;
+        }
+        const { targetClientId, command, videoId, opacity } = result.value;
+        log.info(`Comando admin: "${command}" per ${targetClientId} | Video: ${videoId} | Opacità: ${opacity}`);
 
         const updatedClients = clientsService.handleAdminCommand(targetClientId, command, videoId, opacity);
 
         updatedClients.forEach(client => {
-            if (io.sockets.sockets.has(client.socketId)) {
+            if (client.socketId && io.sockets.sockets.has(client.socketId)) {
                 io.to(client.socketId).emit('videoCommand', {
                     command,
                     videoId: client.currentVideoId,
                     videoFilename: client.currentVideoFilename,
                     opacity: client.opacity,
-                    clientVideoStatus: client.clientVideoStatus // Invia lo stato del video per coerenza
+                    clientVideoStatus: client.clientVideoStatus
                 });
             } else {
-                console.warn(`[SERVER] Socket non trovato per client ${client.clientId} durante comando ${command}`);
+                log.debug(`Client ${client.clientId} non connesso: stato aggiornato, comando ${command} non inviato`);
             }
         });
-        
-        io.emit('clientListUpdate', clientsService.getClientsListForApi());
-    });
 
-    socket.on('disconnect', () => {
+        broadcastClientList(io);
+    }));
+
+    socket.on('disconnect', safe('disconnect', socket, () => {
         const disconnectedClient = clientsService.disconnectClient(socket.id);
         if (disconnectedClient) {
-            console.log(`[SERVER] Client disconnesso: ${disconnectedClient.clientId}`);
-            io.emit('clientListUpdate', clientsService.getClientsListForApi());
+            log.info(`Client disconnesso: ${disconnectedClient.clientId}`);
+            broadcastClientList(io);
         }
-    });
+    }));
 };

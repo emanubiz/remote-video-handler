@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const fs = require('fs'); 
+const config = require('./config');
 
 const videosRoutes = require('./api/videos.routes');
 const clientsRoutes = require('./api/clients.routes');
@@ -11,13 +11,9 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const adminBuildPath = path.join(__dirname, '..','static', 'admin-frontend'); 
-const clientBuildPath = path.join(__dirname, '..','static', 'client-webapp'); 
-const videosPath = path.join(__dirname,'..','static', 'videos'); 
-
-app.use('/videos', express.static(videosPath, {
-    setHeaders: (res, path, stat) => {
-        if (path.endsWith('.mp4')) {
+app.use('/videos', express.static(config.videosDir, {
+    setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.mp4')) {
             res.set('Cache-Control', 'public, max-age=3600');
         }
     }
@@ -26,14 +22,14 @@ app.use('/videos', express.static(videosPath, {
 app.use('/api', videosRoutes);
 app.use('/api', clientsRoutes);
 
-app.use('/admin', express.static(adminBuildPath));
+app.use('/admin', express.static(config.adminBuildDir));
 app.get(['/admin', '/admin/', '/admin/*'], (req, res) => {
-    res.sendFile(path.join(adminBuildPath, 'index.html'));
+    res.sendFile(path.join(config.adminBuildDir, 'index.html'));
 });
 
-app.use('/client', express.static(clientBuildPath));
+app.use('/client', express.static(config.clientBuildDir));
 app.get(['/client', '/client/', '/client/*'], (req, res) => {
-    res.sendFile(path.join(clientBuildPath, 'index.html'));
+    res.sendFile(path.join(config.clientBuildDir, 'index.html'));
 });
 
 app.get('*', (req, res) => {
