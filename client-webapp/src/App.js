@@ -179,7 +179,7 @@ function App() {
     /*
      * Socket lifecycle: connect, register, listen for commands.
      * Re-runs (disconnect + reconnect) when clientId or nickname change, e.g.
-     * after the server assigns them - see docs/CODE_REVIEW.md (CR-05).
+     * after the server assigns them - see docs/CODE_REVIEW.md (CR-11).
      * The cleanup disconnects the socket, which removes all its listeners.
      */
     useEffect(() => {

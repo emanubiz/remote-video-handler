@@ -1,124 +1,141 @@
 # Remote Video Handler
 
-A full-stack application for remote video control across multiple client devices. Designed for digital signage, video walls, synchronized multi-screen displays, and interactive installations.
+Control the video shown on many screens (phones, tablets, PCs, projectors driven by a browser) from one admin dashboard, or from VJ software over OSC.
 
-## Architecture
+Each screen opens the **client** web app, picks a nickname and waits for instructions. From the **admin** dashboard (or from Resolume / TouchDesigner through the **OSC bridge**) you choose which video every screen loads, play and pause it, and change its opacity, either per screen or on all screens at once. Everything runs on a single Node.js server on the local network, with no internet connection needed during a show.
 
-```
-remote-video-handler/
-├── server/                    # Node.js backend
-│   ├── src/
-│   │   ├── server.js        # HTTPS server entry point
-│   │   ├── app.js           # Express configuration
-│   │   ├── api/            # REST API endpoints
-│   │   ├── sockets/        # Socket.IO real-time handlers
-│   │   ├── services/      # Business logic
-│   │   └── bridge/        # OSC bridge for external control
-│   └── static/
-│       ├── videos/         # Video files directory
-│       ├── client-webapp/ # Built client PWA
-│       └── admin-frontend/
-├── client-webapp/          # React client Progressive Web App
-├── admin-frontend/        # React admin dashboard
-└── cert/                   # SSL certificates
-```
+Designed for digital signage, multi-screen installations, video walls and live shows.
 
 ## Features
 
-- **Real-time Control**: Send commands to all connected clients simultaneously via Socket.IO
-- **OSC Protocol Support**: Integrate with external software (Resolume, TouchDesigner, etc.)
-- **Progressive Web App**: Client webapp works offline and can be installed as a native app
-- **Admin Dashboard**: Visual interface to monitor and control all clients
-- **Video Management**: Multiple video support with automatic discovery
-- **Playback Controls**: Play, Pause, Set Opacity, Change Video
-- **HTTPS Built-in**: Self-signed certificates auto-generated
+- **Real-time control** of every connected screen over Socket.IO
+- **Per-screen or global commands**: `play`, `pause`, `changeVideo`, `changeVideoAndPlay`, `setOpacity`
+- **OSC bridge** for Resolume, TouchDesigner or any OSC sender (UDP port 9000)
+- **Admin dashboard**: live list of screens with their status, current video and playback state
+- **Stable screen identity**: a screen that reloads gets its id, nickname and video back (as long as the server keeps running: state is in memory)
+- **Automatic video discovery**: drop `.mp4`, `.webm`, `.ogg` or `.mov` files in a folder
+- **HTTPS built in**: a self-signed certificate is generated on first start
+- **Docker image** with server and bridge
 
-## Tech Stack
+> **Current limits:** commands reach every screen within network latency, but there is **no time synchronisation** between screens, so videos may drift apart over time. Offline caching of the videos (service worker) is disabled. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#current-limits) and the [roadmap](docs/ROADMAP.md).
 
-| Component | Technology |
-|-----------|-------------|
-| Backend | Node.js, Express.js |
-| Real-time | Socket.IO |
-| External Protocol | OSC (Open Sound Control) |
-| Frontend | React (Create React App) |
-| PWA | Service Workers |
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Show control
+        A[Admin dashboard<br/>/admin]
+        V[Resolume / TouchDesigner]
+    end
+    subgraph Node.js
+        S[HTTPS server<br/>Express + Socket.IO<br/>:3000]
+        B[OSC bridge<br/>UDP :9000]
+    end
+    subgraph Screens
+        C1[Client /client]
+        C2[Client /client]
+        C3[Client /client]
+    end
+    A -- adminCommand --> S
+    V -- OSC --> B -- adminCommand --> S
+    S -- videoCommand --> C1 & C2 & C3
+    C1 & C2 & C3 -- clientStatusUpdate --> S
+    S -- clientListUpdate --> A
+    S -. /videos/*.mp4 .-> C1 & C2 & C3
+```
+
+## Requirements
+
+- **Node.js 18 or later** (tested with Node 18 in Docker and Node 24 locally) and npm
+- Every screen on the **same network** as the server, with a modern browser (Chrome, Safari, Firefox, Edge)
+- Optional: Docker, and Resolume / TouchDesigner or another OSC sender
 
 ## Installation
 
 ```bash
+git clone https://github.com/emanubiz/remote-video-handler.git
+cd remote-video-handler
 npm install
 ```
 
+All dependencies (server and both React apps) are installed from the root `package.json`.
+
+Put your videos in `server/static/videos/` (see [Adding videos](docs/DEVELOPMENT.md#adding-videos)).
+
 ## Usage
+
+### Production (show)
 
 ```bash
 npm start
 ```
 
-This will:
-1. Build the `client-webapp` and `admin-frontend`
-2. Start the Node.js HTTPS server
-3. Start the OSC bridge
+This builds `client-webapp` and `admin-frontend`, copies the builds to `server/static/`, then starts the HTTPS server and the OSC bridge together.
 
-## Access
+If the frontends are already built:
 
-- **Client PWA**: `https://localhost:3000/client`
-- **Admin Dashboard**: `https://localhost:3000/admin`
+```bash
+npm run server        # HTTPS + Socket.IO server
+npm run start:bridge  # OSC bridge, in a second terminal
+```
 
-## API Endpoints
+### Development
 
-| Endpoint | Description |
-|----------|-------------|
-| `GET /api/videos` | List available videos |
-| `GET /api/clients` | List connected clients |
+```bash
+npm run dev:server    # server with auto-restart (nodemon)
+npm run build:all     # rebuild the frontends after changing them
+npm run osc:test      # send test OSC messages to the bridge
+```
 
-## Socket.IO Events
+The React dev servers (`npm run dev:client`, `npm run dev:admin`) need some extra setup: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#frontend-development).
 
-### Server → Client
+## URLs
 
-| Event | Description |
-|-------|-------------|
-| `videoCommand` | Command to change video, play/pause, set opacity |
-| `nicknameUpdated` | Nickname change confirmation |
+| What | URL |
+|------|-----|
+| Client (screens) | `https://<server-ip>:3000/client` |
+| Admin dashboard | `https://<server-ip>:3000/admin` |
+| Video list (REST) | `https://<server-ip>:3000/api/videos` |
+| Client list (REST) | `https://<server-ip>:3000/api/clients` |
+| OSC bridge | `udp://<server-ip>:9000` |
 
-### Client → Server
+On startup the server prints the LAN addresses to use. The certificate is self-signed, so each device must accept the browser warning once ([how](docs/TROUBLESHOOTING.md#certificate-warning-on-phones-and-tablets)).
 
-| Event | Description |
-|-------|-------------|
-| `registerClient` | Register client with nickname |
-| `clientStatusUpdate` | Send status updates to server |
-| `requestVideoList` | Request available videos |
+## Configuration
 
-### Admin → Server
-
-| Event | Description |
-|-------|-------------|
-| `adminCommand` | Send control commands |
-
-## OSC Commands
-
-The OSC bridge listens on UDP port `9000`:
-
-| OSC Address | Description |
-|------------|-------------|
-| `/command/getVideos` | Request video list |
-| `/command/getTargets` | Get client list |
-| `/command/play` | Play current video |
-| `/command/pause` | Pause playback |
-| `/command/load` | Load video (arg: video filename) |
-| `/command/opacity` | Set opacity (arg: 0.0-1.0) |
-| `/command/target` | Target specific client (arg: client ID) |
-
-## Supported Commands
-
-- `changeVideo` - Switch to a different video
-- `changeVideoAndPlay` - Switch video and auto-play
-- `play` / `pause` - Playback control
-- `setOpacity` - Adjust opacity (0.0 - 1.0)
+Everything works with the defaults. Port, paths, certificates, OSC settings and log level can be changed with environment variables or a `.env` file. Start from [`.env.example`](.env.example); the full reference is [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Docker
 
 ```bash
 docker build -t remote-video-handler .
-docker run -p 3000:3000 -p 9000:9000/udp remote-video-handler
+docker run -p 3000:3000 -p 9000:9000/udp \
+  -v "$(pwd)/videos:/usr/src/app/server/static/videos" \
+  -v "$(pwd)/cert:/usr/src/app/cert" \
+  remote-video-handler
 ```
+
+Details are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## Documentation
+
+| Document | Content |
+|----------|---------|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, main flows, server state, limits |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | Socket.IO events, REST endpoints, OSC commands |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Environment variables and options |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Local setup, folder structure, how to add videos and commands |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker, HTTPS and certificates, running a show on a LAN |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Certificates, autoplay, registration, OSC |
+| [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) | Known issues: what was fixed, what is left |
+| [docs/BACKLOG.md](docs/BACKLOG.md) / [docs/ROADMAP.md](docs/ROADMAP.md) | Ideas for the evolution of the project, grouped in sprints |
+
+## Tech stack
+
+| Component | Technology |
+|-----------|------------|
+| Backend | Node.js, Express 4, `https` |
+| Real time | Socket.IO 4 |
+| External control | OSC (`node-osc`) |
+| Frontends | React 18 (Create React App) |
+| PWA | Workbox service worker (currently not registered) |
