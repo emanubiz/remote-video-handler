@@ -1,3 +1,21 @@
+/**
+ * @file Express application: REST API, static videos and the two built
+ * frontends.
+ *
+ * | Path        | Content                                                    |
+ * |-------------|------------------------------------------------------------|
+ * | `/api/*`    | REST API ({@link module:api/videos}, {@link module:api/clients}) |
+ * | `/videos/*` | Video files from `VIDEOS_DIR` (MP4 cached 1 hour)          |
+ * | `/admin/*`  | Admin dashboard build (SPA fallback to `index.html`)       |
+ * | `/client/*` | Client PWA build (SPA fallback to `index.html`)            |
+ * | anything else | `404 Not Found`                                          |
+ *
+ * `express.static` rejects `..` segments, so `/videos/../x` can't escape
+ * the videos folder.
+ *
+ * @module app
+ */
+
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
@@ -6,6 +24,7 @@ const config = require('./config');
 const videosRoutes = require('./api/videos.routes');
 const clientsRoutes = require('./api/clients.routes');
 
+/** @type {import('express').Express} */
 const app = express();
 
 app.use(cors());

@@ -1,6 +1,38 @@
+/**
+ * @file Admin dashboard: lists the clients (screens) and sends them commands.
+ *
+ * Data flow:
+ * - on connect: `GET /api/clients` and `GET /api/videos`;
+ * - live updates: `clientListUpdate` (pushed by the server on every change);
+ * - commands: `adminCommand { targetClientId, command, videoId, opacity }`;
+ * - when the tab becomes visible again: `requestAdminStateSync`.
+ *
+ * Payload shapes are documented in `docs/PROTOCOL.md`; the JSDoc types live
+ * in `server/src/protocol.js`.
+ */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import './App.css';
+
+/**
+ * @typedef {object} ClientState
+ * @property {string} clientId
+ * @property {string} nickname
+ * @property {'Connesso'|'Disconnesso'} status
+ * @property {string|null} currentVideoId
+ * @property {string|null} currentVideoFilename
+ * @property {number} opacity - 0..1
+ * @property {'playing'|'paused'|'ended'|'unknown'} clientVideoStatus
+ * @property {'pending'|'complete'|'error'|'not_supported'} videoDownloadStatus
+ * @property {{ cachedCount: number, totalCount: number }} downloadProgress
+ */
+
+/**
+ * @typedef {object} VideoInfo
+ * @property {string} id
+ * @property {string} name
+ * @property {string} filename
+ */
 
 // In production the admin is served by the same server it talks to.
 // In development (CRA dev server on another port) it points to the HTTPS
@@ -8,6 +40,16 @@ import './App.css';
 const SERVER_URL = process.env.REACT_APP_SERVER_URL
     || (process.env.NODE_ENV === 'production' ? window.location.origin : 'https://localhost:3000');
 
+/**
+ * Root component of the admin dashboard.
+ *
+ * Global panel: play/pause all, choose a video and load+play it on all
+ * clients. Per client: status, video selector, opacity slider,
+ * "Carica e Avvia" and play/pause (enabled once the client reports
+ * `videoDownloadStatus === 'complete'`).
+ *
+ * @returns {JSX.Element}
+ */
 function App() {
 
     const [clients, setClients] = useState([]);
@@ -18,6 +60,10 @@ function App() {
     const socketRef = useRef(null);
     const selectRefs = useRef({});
 
+    /**
+     * Loads the video list and selects the first video if none is selected.
+     * @returns {Promise<void>}
+     */
     const fetchVideos = useCallback(async () => {
         try {
             const response = await fetch(`${SERVER_URL}/api/videos`);
@@ -34,6 +80,10 @@ function App() {
         }
     }, []);
 
+    /**
+     * Loads the client list over REST (also kept live by `clientListUpdate`).
+     * @returns {Promise<void>}
+     */
     const fetchClients = useCallback(async () => {
         try {
             const response = await fetch(`${SERVER_URL}/api/clients`);
@@ -86,6 +136,18 @@ function App() {
         };
     }, []);
 
+    /**
+     * Emits an `adminCommand` and refreshes the client list shortly after.
+     * Does nothing while disconnected.
+     *
+     * @param {string} targetClientId - A clientId or `'all'`.
+     * @param {'play'|'pause'|'changeVideo'|'changeVideoAndPlay'|'setOpacity'} command
+     * @param {string|null} [videoId=selectedVideoId] - For video changes.
+     * @param {number|null} [newOpacity=null] - For `setOpacity`, 0..1.
+     * @returns {void}
+     * @example
+     * sendCommand('all', 'changeVideoAndPlay', 'intro.mp4');
+     */
     const sendCommand = (targetClientId, command, videoId = selectedVideoId, newOpacity = null) => {
         if (socketRef.current && socketRef.current.connected) {
             socketRef.current.emit('adminCommand', {
@@ -98,6 +160,14 @@ function App() {
         }
     };
 
+    /**
+     * Sends a command choosing the right video: the global selection for
+     * `'all'`, otherwise the client's own selector (falling back to the global one).
+     *
+     * @param {string} targetClientId - A clientId or `'all'`.
+     * @param {'play'|'pause'|'changeVideo'|'changeVideoAndPlay'} command
+     * @returns {void}
+     */
     const sendClientCommand = (targetClientId, command) => {
         let videoIdToUse = selectedVideoId;
 
@@ -116,14 +186,30 @@ function App() {
         sendCommand(targetClientId, command, videoIdToUse);
     };
 
+    /**
+     * Opacity slider handler: sends `setOpacity` on every input event.
+     * @param {string} clientId
+     * @param {number} newOpacity - 0..1
+     * @returns {void}
+     */
     const handleClientOpacityChange = (clientId, newOpacity) => {
         sendCommand(clientId, 'setOpacity', null, newOpacity);
     };
 
+    /**
+     * Remembers the video chosen in a client's selector (nothing is sent yet).
+     * @param {string} clientId
+     * @param {string} videoId
+     * @returns {void}
+     */
     const handleClientVideoChange = (clientId, videoId) => {
         setClientSelectedVideos(prev => ({ ...prev, [clientId]: videoId }));
     };
 
+    /**
+     * @param {ClientState} client
+     * @returns {string} Label for the client's "Download" line.
+     */
     const displayDownloadStatusAdmin = (client) => {
         if (client.videoDownloadStatus === 'pending' && client.downloadProgress?.totalCount > 0) {
             return `SCARICAMENTO: ${client.downloadProgress.cachedCount}/${client.downloadProgress.totalCount}`;

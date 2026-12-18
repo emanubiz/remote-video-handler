@@ -1,8 +1,31 @@
 /**
- * @file osc-bridge.js
- * Bridge between OSC messages (e.g. from Resolume or TouchDesigner) and the
- * Socket.IO server: it listens for OSC commands and turns them into
- * `adminCommand` events, keeping a local copy of the client list.
+ * @file OSC bridge (`npm run start:bridge`), a separate process.
+ *
+ * Listens for OSC messages over UDP (e.g. from Resolume or TouchDesigner)
+ * and turns them into `adminCommand` events for the Socket.IO server, which
+ * it joins as a regular Socket.IO client. It keeps a local copy of the client
+ * list (`clientListUpdate`) to answer `/command/getTargets`.
+ *
+ * OSC address space (all documented in `docs/PROTOCOL.md#osc`):
+ *
+ * | Address                         | Args               | Effect                                   |
+ * |---------------------------------|--------------------|------------------------------------------|
+ * | `/command/play`                 | -                  | `adminCommand` play                      |
+ * | `/command/pause`                | -                  | `adminCommand` pause                     |
+ * | `/command/changeVideo`          | `videoId:string`   | `adminCommand` changeVideo               |
+ * | `/command/changeVideoAndPlay`   | `videoId:string`   | `adminCommand` changeVideoAndPlay        |
+ * | `/command/setOpacity`           | `opacity:float`    | `adminCommand` setOpacity (0.0-1.0)      |
+ * | `/command/setTarget`            | `target:string`    | Sets the target of later commands (stateful, default `all`) |
+ * | `/command/getVideos`            | -                  | Logs the video list                      |
+ * | `/command/getTargets`           | -                  | Logs the known client ids                |
+ * | `/composition/layers/1/clips/1/connect` | -          | Resolume trigger: changeVideoAndPlay `video2.mp4` |
+ *
+ * @module bridge/osc-bridge
+ * @example
+ * // From TouchDesigner / any OSC sender, to UDP 9000:
+ * // /command/setTarget "Schermo 1"
+ * // /command/changeVideoAndPlay "intro.mp4"
+ * // /command/setOpacity 0.5
  */
 
 const https = require('https');
@@ -12,7 +35,12 @@ const config = require('../config');
 const { TARGET_ALL } = require('../protocol');
 const log = require('../utils/logger').createLogger('BRIDGE');
 
-// Fixed OSC address -> video mappings (Resolume clip triggers).
+/**
+ * Fixed OSC address -> video mappings (Resolume clip triggers).
+ * Each matching message becomes `changeVideoAndPlay` of the mapped video.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
 const CLIP_TRIGGERS = Object.freeze({
     '/composition/layers/1/clips/1/connect': 'video2.mp4',
 });
@@ -43,8 +71,18 @@ socket.io.on('reconnect_failed', () => {
     log.error('Riconnessione al server fallita dopo 5 tentativi: riavviare il bridge.');
 });
 
+/**
+ * Last client list received from the server.
+ *
+ * @type {import('../protocol').ClientState[]}
+ */
 let knownClients = [];
 
+/**
+ * Logs the ids and status of {@link knownClients}.
+ *
+ * @returns {void}
+ */
 const logClientIds = () => {
     if (knownClients.length > 0) {
         log.info('  -> IDs: ' + knownClients.map(c => `${c.clientId} (${c.status})`).join(', '));
@@ -79,8 +117,24 @@ oscServer.on('error', (err) => {
     log.error('Errore del server OSC:', err.message);
 });
 
+/**
+ * Target of the next commands: a clientId, a nickname or `'all'`.
+ * Changed with `/command/setTarget`.
+ *
+ * @type {string}
+ */
 let currentTarget = TARGET_ALL;
 
+/**
+ * Handles one OSC message.
+ *
+ * Arguments are not validated here beyond the basic conversions: the server
+ * validates every `adminCommand` (unknown videos, opacity out of 0..1 and
+ * malformed payloads are ignored there, with a warning in the server log).
+ *
+ * @param {Array<string|number|boolean>} msg - `[address, ...args]` as delivered by node-osc.
+ * @returns {void}
+ */
 oscServer.on('message', (msg) => {
     const [address, ...args] = msg;
     log.debug(`Ricevuto OSC: ${address} | Argomenti: ${args}`);
@@ -147,6 +201,11 @@ oscServer.on('message', (msg) => {
     socket.emit('adminCommand', commandPayload);
 });
 
+/**
+ * Closes the UDP socket and the Socket.IO connection, then exits.
+ *
+ * @returns {void}
+ */
 const shutdown = () => {
     log.info('Chiusura del server OSC e disconnessione...');
     oscServer.close();

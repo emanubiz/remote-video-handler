@@ -1,6 +1,15 @@
-// osc-sender.js
-// Sends a few test OSC messages to osc-bridge.js.
-// Usage: node server/src/bridge/osc-sender.js
+/**
+ * @file OSC test sender (`npm run osc:test`): sends three test messages to
+ * the bridge (`OSC_SENDER_HOST`:`OSC_SENDER_PORT`, default 127.0.0.1:9000)
+ * and exits. Useful to check the bridge without Resolume/TouchDesigner.
+ *
+ * Messages sent:
+ * 1. `/composition/layers/1/clips/1/connect` (Resolume trigger -> video2.mp4)
+ * 2. `/command/play`
+ * 3. `/command/changeVideo "video123.mp4"` (unknown video: the server logs a warning)
+ *
+ * @module scripts/osc-sender
+ */
 
 const { Client: OscClient } = require('node-osc');
 const config = require('../src/config');
