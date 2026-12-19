@@ -121,5 +121,5 @@ flowchart LR
 
 ## Notes on the order
 
-- The order A -> G follows the list of ideas. **G1 and G2 don't depend on B-F**: since they fix P1 issues found in the [code review](CODE_REVIEW.md) (reconnection race, screens coming back paused, state lost on restart), they can be pulled forward right after Sprint A, and extended later (playback position needs B, effects need C).
+- The order A -> G follows the list of ideas. **G1 and G2 don't depend on B-F**: since they fix P1 issues found in the [code review](CODE_REVIEW.md) (reconnection race, state lost on restart; screens coming back paused were fixed in the [remediation](CODE_REVIEW.md#remediation)), they can be pulled forward right after Sprint A, and extended later (playback position needs B, effects need C).
 - The **extra** items ([X1](BACKLOG.md#x1)-[X8](BACKLOG.md#x8)) are not assigned to a sprint, except where recommended above; X4 (QR code) and X5 (identify screen) are small and useful from the first show.

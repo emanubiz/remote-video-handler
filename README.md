@@ -12,11 +12,12 @@ Designed for digital signage, multi-screen installations, video walls and live s
 - **Per-screen or global commands**: `play`, `pause`, `changeVideo`, `changeVideoAndPlay`, `setOpacity`
 - **OSC bridge** for Resolume, TouchDesigner or any OSC sender (UDP port 9000)
 - **Admin dashboard**: live list of screens with their status, current video and playback state
-- **Stable screen identity**: a screen that reloads gets its id, nickname and video back (as long as the server keeps running: state is in memory)
+- **Stable screen identity**: a screen that reloads gets its id, nickname, video and play/pause state back (as long as the server keeps running: state is in memory)
+- **Self-healing connections**: screens and the OSC bridge reconnect by themselves, for as long as it takes
 - **Automatic video discovery**: drop `.mp4`, `.webm`, `.ogg` or `.mov` files in a folder
 - **HTTPS built in**: a self-signed certificate is generated on first start
 - **Optional admin token** and OSC source allow-list for shared networks (off by default)
-- **Docker image** with server and bridge
+- **Docker image** with server and bridge; the container exits if either stops, so a restart policy brings both back
 
 > **Current limits:** commands reach every screen within network latency, but there is **no time synchronisation** between screens, so videos may drift apart over time. Offline caching of the videos (service worker) is disabled. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#current-limits) and the [roadmap](docs/ROADMAP.md).
 
@@ -47,7 +48,7 @@ flowchart LR
 
 ## Requirements
 
-- **Node.js 18 or later** (tested with Node 18 in Docker and Node 24 locally) and npm
+- **Node.js 18 or later** and npm (`.env` files need 20.12+). Verified on Node 24 (the Docker image) and Node 26; older versions are no longer tested
 - Every screen on the **same network** as the server, with a modern browser (Chrome, Safari, Firefox, Edge)
 - Optional: Docker, and Resolume / TouchDesigner or another OSC sender
 
@@ -86,7 +87,7 @@ npm run start:bridge  # OSC bridge, in a second terminal
 npm run dev:server    # server with auto-restart (nodemon)
 npm run build:all     # rebuild the frontends after changing them
 npm run osc:test      # send test OSC messages to the bridge
-npm test              # security regression tests
+npm test              # security and playback regression tests
 ```
 
 The React dev servers (`npm run dev:client`, `npm run dev:admin`) need some extra setup: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#frontend-development).
@@ -141,7 +142,8 @@ Details are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Local setup, folder structure, how to add videos and commands |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker, HTTPS and certificates, running a show on a LAN |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Certificates, autoplay, registration, OSC |
-| [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) | Code review and security review: what was fixed, what is left |
+| [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) | Code review, security review and remediation: what was fixed, what is left |
+| [docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md) | Second review pass: findings and phased plan (Phase 1 and the Docker part of Phase 2 are done) |
 | [docs/BACKLOG.md](docs/BACKLOG.md) / [docs/ROADMAP.md](docs/ROADMAP.md) | Ideas for the evolution of the project, grouped in sprints |
 
 ## Tech stack

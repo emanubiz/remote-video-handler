@@ -85,10 +85,12 @@ sequenceDiagram
     S->>S: registerClient(): new record (first video, paused, opacity 1)<br/>or reattach existing record
     S-->>A: clientListUpdate (broadcast)
     S-->>C: videoCommand { command: "updateState", clientId, nickname, videoId, ... }
-    C->>C: save id/nickname, load video, apply opacity
-    C->>S: clientStatusUpdate(clientId, state)
+    C->>C: save id/nickname, load video, apply opacity,<br/>play if the state says "playing"
+    C->>S: clientStatusUpdate(clientId, { videoDownloadStatus, downloadProgress })
     S-->>A: clientListUpdate (broadcast)
 ```
+
+The socket is created once per page load: receiving an id or a different nickname from the server does not reconnect it. The video list is fetched in parallel with the connection; whichever finishes last, the catalog status is reported once the screen has its id.
 
 ### 2. Command from the admin
 
@@ -106,10 +108,15 @@ sequenceDiagram
     Note over S,C2: video changes are stored for disconnected<br/>clients too (applied when they reconnect)
     S-->>C1: videoCommand { command, videoId, videoFilename, opacity, clientVideoStatus }
     S-->>A: clientListUpdate (broadcast)
+    C1->>S: clientStatusUpdate { currentVideoId, currentVideoFilename }
+    S-->>A: clientListUpdate (broadcast)
     C1->>C1: load video, play on "loadeddata"
-    C1->>S: clientStatusUpdate { clientVideoStatus: "playing", ... }
+    Note over C1: reported only when the browser<br/>fires the "playing" event
+    C1->>S: clientStatusUpdate { clientVideoStatus: "playing" }
     S-->>A: clientListUpdate (broadcast)
 ```
+
+A screen reports **only the fields that changed**, never its full state, so a report can't put stale values back over a command that has just arrived. If the video doesn't exist, the command stops in `handleAdminCommand()`: nothing is stored and no `videoCommand` is sent.
 
 ### 3. OSC command to the clients
 
@@ -127,14 +134,18 @@ sequenceDiagram
     Note over B: currentTarget = "Schermo 1"<br/>(stateful, default "all")
     R->>B: /command/setOpacity 0.5
     B->>S: adminCommand { targetClientId: "Schermo 1", command: "setOpacity", opacity: 0.5 }
-    S->>S: validate, resolve target by id or nickname
+    S->>S: validate, resolve target by id or nickname<br/>(connected screen first)
     S-->>C: videoCommand { command: "setOpacity", opacity: 0.5, ... }
     C->>C: page opacity = 0.5
 ```
 
+While the bridge is not connected to the server it **drops** the OSC commands it receives (with a `WARN`) instead of queueing them: a cue replayed late, after a reconnection, is worse than a missed one.
+
 ### 4. Disconnection and reconnection
 
-When a socket closes, the server marks the client `Disconnesso` and clears its `socketId`, keeping the record. When the screen reconnects with the same `suggestedId`, the record is reattached and the client receives `updateState` with the stored video and opacity.
+When a socket closes, the server marks the client `Disconnesso` and clears its `socketId`, keeping the record. When the screen reconnects with the same `suggestedId`, the record is reattached and the client receives `updateState` with the stored video, opacity and playback status: if that says `playing`, playback starts as soon as the video is loaded (from the beginning of the file). The screen then reports its catalog status again.
+
+Screens and the bridge retry the connection forever, with a growing delay (up to 10 s for screens, 15 s for the bridge).
 
 ## State kept by the server
 
@@ -165,7 +176,7 @@ Two parties write to this record:
 | `currentVideo*`, `opacity`, `clientVideoStatus` | server (commands) **and** client (reports) | what the screen should show / what it reports it shows |
 | `videoDownloadStatus`, `downloadProgress`, `nickname` | client reports | reported by the screen |
 
-Because the same fields hold both the *target* state (set by commands) and the *reported* state (set by the client), the admin sees whichever arrived last. Separating the two is a backlog item.
+Because the same fields hold both the *target* state (set by commands) and the *reported* state (set by the client), the admin sees whichever arrived last: a command is shown as applied before the screen confirms it. Separating the two is a backlog item. Reports are partial (only the changed fields), which keeps a screen from overwriting a fresh command with old values.
 
 Other state:
 
@@ -179,7 +190,7 @@ Other state:
 - **No persistence**: a server restart forgets every screen's assignment (screens re-register, but start again from the first video).
 - **Authentication is opt-in**: without `ADMIN_TOKEN` anyone on the network can open `/admin`; OSC is never authenticated (it can only be restricted by sender IP or bound to localhost). See [DEPLOYMENT.md](DEPLOYMENT.md#on-a-shared-network).
 - **Screens are not authenticated**: anyone on the network can register as a screen and download the videos; a device that knows a disconnected screen's id can take its place.
-- **Offline caching disabled**: the service worker is unregistered, so videos are streamed from the server (cached by the browser for 1 hour). The "Download" status only means the video list was fetched.
+- **Offline caching disabled**: the service worker is unregistered, so videos are streamed from the server (cached by the browser for 1 hour). The status shown as "Catalogo video" (field `videoDownloadStatus`) only means the video list was fetched.
 - **Reconnection race**: a screen that reconnects before the server notices its old connection dropped gets a new id (see CR-10 in [CODE_REVIEW.md](CODE_REVIEW.md)).
 - **Broadcast to every admin**: every state change sends the full client list to every admin socket (to every socket, screens included, when `ADMIN_TOKEN` is not set).
-- **Single process per role**: server and bridge are separate processes; if the bridge gives up reconnecting (5 attempts) it must be restarted.
+- **Two processes, supervised only in Docker**: server and bridge are separate processes. The bridge reconnects to the server by itself, forever. In the Docker image `start.sh` stops the container when either process exits, so a restart policy brings both back; with `npm start` nothing stops or restarts the other one.

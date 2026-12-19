@@ -18,7 +18,7 @@ The [`Dockerfile`](../Dockerfile) is a multi-stage build:
 1. installs all dependencies from `package-lock.json` (`npm ci`);
 2. builds `client-webapp` and copies it to `server/static/client-webapp`;
 3. builds `admin-frontend` and copies it to `server/static/admin-frontend`;
-4. runtime image (`node:18-alpine`): production dependencies, server code, the two builds; runs [`start.sh`](../start.sh), which starts the server and the bridge.
+4. runtime image (`node:24-alpine`, like the build stages): production dependencies, server code, the two builds; runs [`start.sh`](../start.sh), which starts the server and the bridge and supervises them.
 
 Videos, certificates and `.env` are **not** copied into the image (see [`.dockerignore`](../.dockerignore)): mount them.
 
@@ -45,9 +45,9 @@ docker logs -f rvh
 Notes:
 
 - Inside Docker the server can't see the host's LAN address, so the "rete locale" URL in the log shows the container IP: use the host's IP. You can set `-e PUBLIC_HOST=192.168.1.50` to print the right one.
-- The image uses Node 18, so `.env` files are not loaded automatically: use `-e` or `--env-file .env` (for example `-e ADMIN_TOKEN=...`, read by both the server and the bridge).
+- `.env` is not copied into the image (it is in `.dockerignore`): pass the configuration with `-e` or `--env-file .env` (for example `-e ADMIN_TOKEN=...`, read by both the server and the bridge).
 - With Docker Desktop (Windows/macOS) and with some port-publishing setups the server sees **one source address for every device**. The per-IP limits then apply to everybody together: set `-e MAX_CONNECTIONS_PER_IP=0` (or a number above your screens), see [CONFIGURATION.md](CONFIGURATION.md#security). On Linux with the default bridge network the real addresses are normally preserved.
-- If one of the two processes dies the container keeps running with the other one (known limit, [backlog](BACKLOG.md)). Check `docker logs`.
+- **Supervision:** if the server or the bridge exits, `start.sh` stops the other one and the container exits with a non-zero code (`[start.sh] One process exited unexpectedly` in `docker logs`, after the lines of the process that died). With a restart policy (`--restart unless-stopped` above) Docker then starts both again; without one the container stays stopped. `docker stop` ends both processes cleanly in about a second.
 - On Windows, `start.sh` must have LF line endings; `.gitattributes` takes care of it for fresh clones.
 
 ## HTTPS and certificates
@@ -96,16 +96,18 @@ What remains possible for someone on the same network even with all of the above
 2. Start the server and note the LAN URL printed in the log.
 3. On each screen: open `https://<server-ip>:3000/client`, accept the certificate, type a nickname that identifies the position ("Palco SX", "Schermo 3"). Tap once to go fullscreen.
 4. Disable sleep / auto-lock and battery saver on phones and tablets (they pause videos and drop the connection).
-5. Open `https://<server-ip>:3000/admin`: every screen should appear as **Connesso** with download **COMPLETE**.
+5. Open `https://<server-ip>:3000/admin`: the top of the page should say *Server: Connesso*, and every screen should appear as **Connesso** with *Catalogo video* **COMPLETE**.
 6. If using OSC: point Resolume/TouchDesigner to `<server-ip>:9000` and test with `/command/getTargets` (watch the bridge log).
 7. Do a full run: change video on all screens, play/pause, opacity.
 
 ### During the show
 
-- Screens that reload or reconnect get their video and opacity back, but may come back **paused** even if they were playing ([CR-14](CODE_REVIEW.md#cr-14)): send *Play* again for that screen.
+- Screens that reload or reconnect get their video, opacity and play/pause state back by themselves; playback restarts from the beginning of the file (there is no position sync yet). They retry the connection for as long as it takes, so a screen left on "Disconnesso" needs no action once the network is back.
+- The dashboard shows *Server: Connesso / Disconnesso* at the top; while disconnected its controls are disabled instead of silently doing nothing.
+- OSC cues sent while the bridge is disconnected from the server are **dropped**, not replayed later: check the bridge log if a cue had no effect.
 - Keep the admin open in one tab only: several admins work, but each one sends its own commands.
 - Watch the server log for `WARN` lines (rejected commands, unknown videos or targets, refused origins, wrong admin tokens, dropped events).
-- Do **not** restart the server unless necessary: the screen assignments are in memory and would be lost (screens reconnect on their own, starting from the first video).
+- Do **not** restart the server unless necessary: the screen assignments are in memory and would be lost (screens reconnect on their own, starting from the first video, paused).
 
 ### Known limits
 

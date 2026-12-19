@@ -2,6 +2,17 @@
 
 Joint review of `chore/cleanup-docs-backlog` (`c629a45`) carried out with an independent second pass (`gpt-6.3-astra`). Every finding below was verified against the source files; reproduction notes come from in-memory checks against the real server services and simulated Socket.IO / media APIs.
 
+## Status
+
+| Phase | State |
+|-------|-------|
+| 1 - Immediate stabilization | **Done** on `fix/playback-stability-and-ops` (PR #4). |
+| 2 - Docker & process supervision | `Dockerfile` and `start.sh` **done** in the same PR; the `devDependencies` split in `package.json` is still to do. |
+| 3 - State model & reconnect identity | Open. |
+| 4 - Modernization & optional features | Open. |
+
+What was fixed and how it was verified (tests, a real `docker build` / `docker run`, a real browser) is recorded in [CODE_REVIEW.md](CODE_REVIEW.md#remediation). The file and line references below describe the code **before** the fixes (`c629a45`).
+
 ## 1. Confirmed Findings & Corrections
 
 ### Confirmed
@@ -43,7 +54,7 @@ Joint review of `chore/cleanup-docs-backlog` (`c629a45`) carried out with an ind
 
 ## 3. Phased Remediation Plan
 
-### Phase 1 — Immediate Stabilization (no protocol change) — **Implement now**
+### Phase 1 — Immediate Stabilization (no protocol change) — **Done**
 | File | Changes |
 |---|---|
 | `client-webapp/src/App.js` | Keep Socket.IO connection stable (read `clientId`/`nickname` from refs, connect once per `isRegistered`). Unlimited reconnection with backoff. Fix stale-ref reporting by sending only the updated/committed fields. Make `changeVideo`/`changeVideoAndPlay`/`updateState` handle both new and already-loaded videos and set `shouldAutoplayAfterLoad` consistently. Check `response.ok` on `/api/videos` and re-send catalog status on connect. Report `playing` only after `play()` resolves (or via media events) and add `<video onError>`. Rename overlay label from "Download Video" to "Catalogo video". |
@@ -62,7 +73,7 @@ Joint review of `chore/cleanup-docs-backlog` (`c629a45`) carried out with an ind
 - HTTP 500 on `/api/videos` does not crash admin or mark client catalog `complete`.
 - Bridge drops cues while disconnected and does not replay them after reconnect.
 
-### Phase 2 — Docker & Process Supervision (independent of Vite)
+### Phase 2 — Docker & Process Supervision (independent of Vite) — **`Dockerfile` and `start.sh` done**
 | File | Changes |
 |---|---|
 | `Dockerfile` | Upgrade all stages from `node:18-alpine` to `node:24-alpine`. |
@@ -72,6 +83,7 @@ Joint review of `chore/cleanup-docs-backlog` (`c629a45`) carried out with an ind
 **Acceptance criteria:**
 - `start.sh` syntax check passes (`sh -n start.sh`).
 - Docker build / first-start cert check noted honestly if Docker daemon is unavailable.
+  *Result:* built and run on `node:24-alpine` during the review of the PR: the certificate is generated on first start and the container exits when either process dies ([details](CODE_REVIEW.md#remediation-verification)).
 
 ### Phase 3 — State Model & Reconnect Identity (protocol evolution)
 - Split `desired` vs `reported` state in `clients.service.js` and `protocol.js` with command revisions/acks while keeping legacy fields temporarily.

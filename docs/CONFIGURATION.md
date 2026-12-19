@@ -6,7 +6,7 @@ Everything works without configuration. To change something, set environment var
 cp .env.example .env     # then edit only the lines you need
 ```
 
-- `.env` is loaded automatically on **Node.js 20.12 or later** (`process.loadEnvFile`). On older versions (e.g. the `node:18` Docker image) pass variables through the environment instead (`docker run -e`, `--env-file`).
+- `.env` is loaded automatically on **Node.js 20.12 or later** (`process.loadEnvFile`); on older versions pass variables through the environment instead. In Docker the file is not copied into the image: use `docker run -e` or `--env-file`.
 - Variables already set in the environment take precedence over `.env`.
 - Empty values mean "use the default".
 - Relative paths are resolved from the current working directory.
@@ -78,7 +78,7 @@ If either file is missing, a new self-signed pair is generated (CN `localhost`, 
 | `BRIDGE_CA_PATH` | *(empty)* | How the bridge checks that it is talking to the real server. **Empty, server on the same machine** (the default, Docker included): the bridge reads the server's certificate (`TLS_CERT_PATH`) and **pins** it, i.e. it accepts exactly that certificate and no other; nothing to configure, and it keeps working with an expired or mkcert certificate. **Set to a copy of the server's certificate**: pinned in the same way (for a bridge on another machine). **Set to a CA certificate** (e.g. the mkcert root): normal verification, host name included. **Empty, server on another machine**: the certificate is not verified, as before, with a `WARN`; if `ADMIN_TOKEN` is set the bridge refuses to start rather than send the token to an unverified server. |
 | `ADMIN_TOKEN` | *(empty)* | Same value as the server: see [Security](#security). |
 
-Fixed in code: the bridge tries to reconnect 5 times, 3 seconds apart, then gives up (restart it). The Resolume clip triggers are in `CLIP_TRIGGERS` in `osc-bridge.js`.
+Fixed in code: the bridge retries the connection to the server forever, 3 seconds apart at first and up to 15 seconds; OSC commands received while it is disconnected are dropped with a `WARN`, never queued and replayed. The Resolume clip triggers are in `CLIP_TRIGGERS` in `osc-bridge.js`.
 
 ## OSC test sender
 
@@ -113,5 +113,7 @@ Not configurable today (candidates for the backlog):
 | Content Security Policy and other security headers | `security.js` |
 | Wrong admin tokens tolerated per IP (10 per minute) | `security.js` |
 | Maximum lengths (nickname 64, target 128, video id 255, error 500) | `protocol.js` |
-| Client reconnection: 5 attempts, 1 s apart | `client-webapp/src/App.js` |
+| Client reconnection: unlimited attempts, 1 s apart at first, up to 10 s | `client-webapp/src/App.js` |
+| Bridge reconnection: unlimited attempts, 3 s apart at first, up to 15 s | `bridge/osc-bridge.js` |
+| Admin opacity slider: at most one `setOpacity` every 40 ms per screen (25 per second), last value always sent | `admin-frontend/src/App.js` |
 | Certificate CN `localhost`, 365 days | `server.js` |
