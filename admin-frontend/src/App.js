@@ -7,6 +7,10 @@
  * - commands: `adminCommand { targetClientId, command, videoId, opacity }`;
  * - when the tab becomes visible again: `requestAdminStateSync`.
  *
+ * When the server has `ADMIN_TOKEN` set, it refuses the Socket.IO handshake
+ * until the right token is presented: the dashboard then asks for it and
+ * keeps it in `localStorage` (button "Esci" to forget it).
+ *
  * Payload shapes are documented in `docs/PROTOCOL.md`; the JSDoc types live
  * in `server/src/protocol.js`.
  */
@@ -40,6 +44,27 @@ import './App.css';
 const SERVER_URL = process.env.REACT_APP_SERVER_URL
     || (process.env.NODE_ENV === 'production' ? window.location.origin : 'https://localhost:3000');
 
+/** `localStorage` key of the admin token. */
+const TOKEN_STORAGE_KEY = 'adminToken';
+
+/** Messages for the handshake errors sent by the server (`err.data.code`). */
+const AUTH_MESSAGES = {
+    ADMIN_AUTH_REQUIRED: 'Questo server richiede il token admin.',
+    ADMIN_AUTH_INVALID: 'Token admin errato.',
+    ADMIN_AUTH_THROTTLED: 'Troppi tentativi falliti: riprova tra un minuto.',
+};
+
+/**
+ * @returns {string} The stored admin token, or `''`.
+ */
+const readStoredToken = () => {
+    try {
+        return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+    } catch (e) {
+        return '';
+    }
+};
+
 /**
  * Root component of the admin dashboard.
  *
@@ -56,6 +81,10 @@ function App() {
     const [videos, setVideos] = useState([]);
     const [selectedVideoId, setSelectedVideoId] = useState('');
     const [clientSelectedVideos, setClientSelectedVideos] = useState({});
+    const [adminToken, setAdminToken] = useState(readStoredToken);
+    const [authError, setAuthError] = useState(null); // One of the AUTH_MESSAGES keys, or null
+    const [pendingToken, setPendingToken] = useState(''); // Value of the token input
+    const [connectAttempt, setConnectAttempt] = useState(0); // Bumped to retry with the same token
 
     const socketRef = useRef(null);
     const selectRefs = useRef({});
@@ -86,22 +115,42 @@ function App() {
      */
     const fetchClients = useCallback(async () => {
         try {
-            const response = await fetch(`${SERVER_URL}/api/clients`);
+            const response = await fetch(`${SERVER_URL}/api/clients`, {
+                headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {},
+            });
+            if (!response.ok) {
+                console.error(`[ADMIN] Lista dei client non disponibile (HTTP ${response.status})`);
+                return;
+            }
             const data = await response.json();
-            setClients(data);
+            if (Array.isArray(data)) setClients(data);
         } catch (error) {
             console.error('[ADMIN] Errore nel recuperare la lista dei client:', error);
         }
-    }, []);
+    }, [adminToken]);
 
     useEffect(() => {
-        socketRef.current = io(SERVER_URL);
+        // `role: 'admin'` asks the server for the admin role; the token is
+        // checked only when the server has ADMIN_TOKEN set.
+        socketRef.current = io(SERVER_URL, {
+            auth: { role: 'admin', ...(adminToken ? { token: adminToken } : {}) },
+        });
         const socket = socketRef.current;
 
         socket.on('connect', () => {
             console.log('[ADMIN] Connesso al server Socket.IO');
+            setAuthError(null);
             fetchClients();
             fetchVideos();
+        });
+
+        socket.on('connect_error', (error) => {
+            const code = error && error.data && error.data.code;
+            if (AUTH_MESSAGES[code]) {
+                // Refused by the server: Socket.IO doesn't retry, ask for the token.
+                console.warn(`[ADMIN] Accesso rifiutato dal server: ${code}`);
+                setAuthError(code);
+            }
         });
 
         socket.on('disconnect', () => {
@@ -117,7 +166,41 @@ function App() {
         return () => {
             socket.disconnect();
         };
-    }, [fetchClients, fetchVideos]);
+    }, [adminToken, connectAttempt, fetchClients, fetchVideos]);
+
+    /**
+     * Stores the typed token and reconnects with it.
+     * @param {React.FormEvent} event
+     * @returns {void}
+     */
+    const handleTokenSubmit = (event) => {
+        event.preventDefault();
+        const token = pendingToken.trim();
+        if (!token) return;
+        try {
+            localStorage.setItem(TOKEN_STORAGE_KEY, token);
+        } catch (e) {
+            console.warn('[ADMIN] Impossibile salvare il token:', e.message);
+        }
+        setPendingToken('');
+        setAuthError(null);
+        setAdminToken(token);
+        setConnectAttempt(n => n + 1);
+    };
+
+    /**
+     * Forgets the stored token (the dashboard will ask for it again).
+     * @returns {void}
+     */
+    const handleLogout = () => {
+        try {
+            localStorage.removeItem(TOKEN_STORAGE_KEY);
+        } catch (e) {
+            console.warn('[ADMIN] Impossibile rimuovere il token:', e.message);
+        }
+        setClients([]);
+        setAdminToken('');
+    };
 
     useEffect(() => {
         const handleVisibilityChange = () => {
@@ -217,9 +300,34 @@ function App() {
         return (client.videoDownloadStatus || 'pending').toUpperCase();
     };
 
+    if (authError) {
+        return (
+            <div className="AdminApp">
+                <h1>Dashboard Amministratore</h1>
+                <form className="controls-section admin-login" onSubmit={handleTokenSubmit}>
+                    <h2>Accesso</h2>
+                    <p>{AUTH_MESSAGES[authError]}</p>
+                    <label htmlFor="admin-token">Token admin:</label>
+                    <input
+                        id="admin-token"
+                        type="password"
+                        autoComplete="current-password"
+                        autoFocus
+                        value={pendingToken}
+                        onChange={(e) => setPendingToken(e.target.value)}
+                    />
+                    <button type="submit">Entra</button>
+                </form>
+            </div>
+        );
+    }
+
     return (
         <div className="AdminApp">
             <h1>Dashboard Amministratore</h1>
+            {adminToken && (
+                <button className="admin-logout" onClick={handleLogout}>Esci</button>
+            )}
 
             <div className="controls-section">
                 <h2>Pannello di Controllo Globale</h2>

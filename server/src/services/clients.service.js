@@ -10,6 +10,7 @@
  * @module services/clients
  */
 
+const config = require('../config');
 const videosService = require('./videos.service');
 const { STATUS, TARGET_ALL, VIDEO_CHANGE_COMMANDS } = require('../protocol');
 const log = require('../utils/logger').createLogger('SERVICE');
@@ -22,9 +23,21 @@ const log = require('../utils/logger').createLogger('SERVICE');
  * Client registry, keyed by clientId. Disconnected clients are kept so that
  * a device that comes back gets its previous id and state.
  *
- * @type {Record<string, ClientState>}
+ * A `Map`, not a plain object: ids come from the network, and on a plain
+ * object keys such as `__proto__` or `constructor` resolve to
+ * `Object.prototype` members (prototype pollution).
+ *
+ * @type {Map<string, ClientState>}
  */
-const clients = {};
+const clients = new Map();
+
+/**
+ * When each disconnected client left (clientId -> timestamp), to decide
+ * which record to forget first when the registry is full.
+ *
+ * @type {Map<string, number>}
+ */
+const disconnectedAt = new Map();
 
 /**
  * First video in alphabetical order, used as the default for new clients.
@@ -43,21 +56,47 @@ const getFirstVideoDetails = () => {
  * @param {string} clientId
  * @returns {ClientState|undefined} The client, if known.
  */
-const getClientById = (clientId) => clients[clientId];
+const getClientById = (clientId) => clients.get(clientId);
 
 /**
  * Every known client, connected or not, in registration order.
  *
  * @returns {ClientState[]} Live objects: don't mutate them outside this module.
  */
-const getClientsListForApi = () => Object.values(clients);
+const getClientsListForApi = () => [...clients.values()];
 
 /**
  * @param {string} nickname
  * @returns {ClientState|undefined} The first client with that nickname, connected or not.
  */
 const getClientByNickname = (nickname) => {
-    return Object.values(clients).find(client => client.nickname === nickname);
+    return getClientsListForApi().find(client => client.nickname === nickname);
+};
+
+/**
+ * Makes room for one more record when the registry is full (`MAX_CLIENTS`):
+ * the oldest disconnected client is forgotten. Without a limit any device
+ * could grow the registry (and every `clientListUpdate`) without bound.
+ *
+ * @returns {boolean} `false` if the registry is full of connected clients.
+ */
+const makeRoomForNewClient = () => {
+    if (!config.maxClients || clients.size < config.maxClients) return true;
+    let oldestId = null;
+    let oldestTime = Infinity;
+    for (const [clientId, client] of clients) {
+        if (client.status === STATUS.CONNECTED) continue;
+        const time = disconnectedAt.get(clientId) || 0;
+        if (time < oldestTime) {
+            oldestTime = time;
+            oldestId = clientId;
+        }
+    }
+    if (oldestId === null) return false;
+    clients.delete(oldestId);
+    disconnectedAt.delete(oldestId);
+    log.warn(`Registro client pieno (${config.maxClients}): rimosso il client disconnesso da più tempo (${oldestId})`);
+    return true;
 };
 
 /**
@@ -70,13 +109,16 @@ const getClientByNickname = (nickname) => {
  * @param {string} clientId - Id to register (already validated / generated).
  * @param {string} socketId - Socket.IO id of the connection.
  * @param {string} nickname - Final nickname (already de-duplicated).
- * @returns {ClientState} The stored state.
+ * @returns {ClientState|null} The stored state, or `null` if the client is
+ *   new and the registry is full of connected clients (`MAX_CLIENTS`).
  */
 const registerClient = (clientId, socketId, nickname) => {
     const { id: firstVideoId, filename: firstVideoFilename } = getFirstVideoDetails();
+    const known = clients.get(clientId);
 
-    if (!clients[clientId]) {
-        clients[clientId] = {
+    if (!known) {
+        if (!makeRoomForNewClient()) return null;
+        clients.set(clientId, {
             clientId,
             socketId,
             nickname,
@@ -87,26 +129,30 @@ const registerClient = (clientId, socketId, nickname) => {
             clientVideoStatus: 'paused',
             videoDownloadStatus: 'pending',
             downloadProgress: { cachedCount: 0, totalCount: 0 }
-        };
+        });
         log.info(`Client registrato (nuovo): ${clientId} con nickname ${nickname}`);
     } else {
         // Known client (possibly disconnected before): reattach it to the new socket.
         log.info(`Client riconnesso: ${clientId} con nickname ${nickname}`);
-        clients[clientId].socketId = socketId;
-        clients[clientId].status = STATUS.CONNECTED;
-        clients[clientId].nickname = nickname;
+        disconnectedAt.delete(clientId);
+        known.socketId = socketId;
+        known.status = STATUS.CONNECTED;
+        known.nickname = nickname;
 
         // Give it a video if it had none and one is now available.
-        if (!clients[clientId].currentVideoId && firstVideoId) {
-            clients[clientId].currentVideoId = firstVideoId;
-            clients[clientId].currentVideoFilename = firstVideoFilename;
+        if (!known.currentVideoId && firstVideoId) {
+            known.currentVideoId = firstVideoId;
+            known.currentVideoFilename = firstVideoFilename;
         }
     }
-    return clients[clientId];
+    return clients.get(clientId);
 };
 
 /**
  * Merges a status report into a client's state. Unknown clients are ignored.
+ * A nickname already used by another connected client is not applied (the
+ * rest of the report is), so a screen can't take over another screen's name
+ * and the commands addressed to it.
  *
  * @param {string} clientId
  * @param {ClientStatusUpdate} statusUpdate - Must already be sanitised with
@@ -114,9 +160,14 @@ const registerClient = (clientId, socketId, nickname) => {
  * @returns {void}
  */
 const updateClientStatus = (clientId, statusUpdate) => {
-    if (clients[clientId]) {
-        Object.assign(clients[clientId], statusUpdate);
+    const client = clients.get(clientId);
+    if (!client) return;
+    const update = { ...statusUpdate };
+    if (update.nickname !== undefined && update.nickname !== client.nickname && isNicknameInUse(update.nickname)) {
+        log.warn(`Client ${clientId}: nickname "${update.nickname}" già in uso, cambio ignorato`);
+        delete update.nickname;
     }
+    Object.assign(client, update);
 };
 
 /**
@@ -178,9 +229,9 @@ const handleAdminCommand = (targetClientId, command, videoId, opacity) => {
     };
 
     if (targetClientId === TARGET_ALL) {
-        Object.values(clients).forEach(applyCommandToClient);
+        clients.forEach(applyCommandToClient);
     } else {
-        const targetClient = clients[targetClientId] || getClientByNickname(targetClientId);
+        const targetClient = clients.get(targetClientId) || getClientByNickname(targetClientId);
         if (targetClient) {
             applyCommandToClient(targetClient);
         } else {
@@ -200,9 +251,10 @@ const handleAdminCommand = (targetClientId, command, videoId, opacity) => {
  *   wasn't a registered client (e.g. the admin or the OSC bridge).
  */
 const disconnectClient = (socketId) => {
-    const disconnectedClient = Object.values(clients).find(client => client.socketId === socketId);
+    const disconnectedClient = getClientsListForApi().find(client => client.socketId === socketId);
     if (disconnectedClient) {
         disconnectedClient.status = STATUS.DISCONNECTED;
+        disconnectedAt.set(disconnectedClient.clientId, Date.now());
         // Drop the socket binding but keep the client record.
         disconnectedClient.socketId = null;
     }
@@ -214,19 +266,19 @@ const disconnectClient = (socketId) => {
  * @returns {boolean} `true` if a connected client already uses this id.
  */
 const isClientIdAlreadyConnected = (clientId) => {
-    return Boolean(clients[clientId] && clients[clientId].status === STATUS.CONNECTED);
+    const client = clients.get(clientId);
+    return Boolean(client && client.status === STATUS.CONNECTED);
 };
 
 /**
  * @param {string} nickname
  * @returns {boolean} `true` if a connected client already uses this nickname.
  */
-const isNicknameInUse = (nickname) => {
-    return Object.values(clients).some(client => client.nickname === nickname && client.status === STATUS.CONNECTED);
-};
+function isNicknameInUse(nickname) {
+    return getClientsListForApi().some(client => client.nickname === nickname && client.status === STATUS.CONNECTED);
+}
 
 module.exports = {
-    clients,
     getClientById,
     getClientByNickname,
     getClientsListForApi,

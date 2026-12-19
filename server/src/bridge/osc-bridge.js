@@ -20,6 +20,14 @@
  * | `/command/getTargets`           | -                  | Logs the known client ids                |
  * | `/composition/layers/1/clips/1/connect` | -          | Resolume trigger: changeVideoAndPlay `video2.mp4` |
  *
+ * Security (see `docs/CONFIGURATION.md#security`):
+ * - `ADMIN_TOKEN`: the bridge authenticates to the server as an admin;
+ * - the server certificate is verified against the local certificate file
+ *   (`TLS_CERT_PATH`, or `BRIDGE_CA_PATH`) whenever that file is usable;
+ * - `OSC_ALLOWED_SOURCES`: only the listed source IPs may send OSC. OSC has
+ *   no authentication of its own, so on a shared network also consider
+ *   `OSC_LISTEN_HOST=127.0.0.1` when the VJ software runs on this machine.
+ *
  * @module bridge/osc-bridge
  * @example
  * // From TouchDesigner / any OSC sender, to UDP 9000:
@@ -28,7 +36,11 @@
  * // /command/setOpacity 0.5
  */
 
+const fs = require('fs');
+const crypto = require('crypto');
 const https = require('https');
+const net = require('net');
+const tls = require('tls');
 const { Server: OscServer } = require('node-osc');
 const { io } = require('socket.io-client');
 const config = require('../config');
@@ -47,11 +59,147 @@ const CLIP_TRIGGERS = Object.freeze({
 
 log.info('Avvio del ponte OSC -> Socket.IO...');
 
+/** Last TLS mode logged by {@link createAgent}, to log changes only. */
+let lastTlsMode = '';
+
+/** `true` when `BRIDGE_SERVER_URL` points to this machine. */
+const SERVER_IS_LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(config.bridgeServerUrl).hostname);
+
+/**
+ * HTTPS agent that accepts exactly one server certificate, identified by
+ * its SHA-256 fingerprint, and nothing else.
+ *
+ * The check is done on the finished TLS handshake **before** the socket is
+ * handed to the HTTP layer, so no request (and no admin token) is ever
+ * written to a peer that failed it. Only the fingerprint counts: issuer,
+ * host name and validity dates are deliberately ignored, so it works with a
+ * self-signed or CA-issued certificate, with a server reached by IP, and
+ * with the auto-generated certificate after its 365 days.
+ */
+class PinnedAgent extends https.Agent {
+    /** @param {string} fingerprint256 - As in `X509Certificate.fingerprint256`. */
+    constructor(fingerprint256) {
+        super();
+        this.fingerprint256 = fingerprint256;
+    }
+
+    /**
+     * @param {{ host?: string, port?: number|string, servername?: string }} options
+     * @param {(err: Error|null, socket?: import('tls').TLSSocket) => void} callback
+     * @returns {void} The socket is delivered through `callback` only.
+     */
+    createConnection(options, callback) {
+        let done = false;
+        const finish = (err, tlsSocket) => {
+            if (done) return;
+            done = true;
+            callback(err, tlsSocket);
+        };
+        const host = options.host || 'localhost';
+        const tlsSocket = tls.connect({
+            host,
+            port: Number(options.port),
+            servername: net.isIP(host) ? undefined : (options.servername || host),
+            rejectUnauthorized: false, // replaced by the fingerprint check below
+        });
+        tlsSocket.once('secureConnect', () => {
+            const peer = tlsSocket.getPeerCertificate();
+            if (peer && peer.fingerprint256 === this.fingerprint256) return finish(null, tlsSocket);
+            tlsSocket.destroy();
+            return finish(new Error('il certificato presentato dal server non è quello atteso dal bridge'));
+        });
+        tlsSocket.once('error', (err) => finish(err));
+    }
+}
+
+/**
+ * Builds the HTTPS agent used to reach the server, choosing how its
+ * certificate is verified:
+ *
+ * - `BRIDGE_CA_PATH` set: a CA certificate enables a normal verification
+ *   (chain + host name); any other certificate is **pinned**
+ *   ({@link PinnedAgent});
+ * - not set and the server is on this machine: the server's own certificate
+ *   (`TLS_CERT_PATH`) is pinned, whatever it is. No configuration needed;
+ * - otherwise the certificate is **not verified**, as it always was, and a
+ *   warning says so.
+ *
+ * Called again before every reconnection, so a certificate generated or
+ * replaced after the bridge started is picked up.
+ *
+ * @returns {import('https').Agent|null} `null` when connecting would be
+ *   unsafe: `BRIDGE_CA_PATH` can't be read, or `ADMIN_TOKEN` would be sent
+ *   to a remote server that can't be verified.
+ */
+function createAgent() {
+    let mode = 'insecure';
+    let agent = new https.Agent({ rejectUnauthorized: false });
+
+    if (config.bridgeCaPath) {
+        // Explicit trust: a broken file must not silently disable verification.
+        let cert;
+        let pem;
+        try {
+            pem = fs.readFileSync(config.bridgeCaPath);
+            cert = new crypto.X509Certificate(pem);
+        } catch (err) {
+            log.error(`BRIDGE_CA_PATH non utilizzabile (${config.bridgeCaPath}): ${err.message}`);
+            return null;
+        }
+        if (cert.ca) {
+            mode = `ca:${config.bridgeCaPath}`;
+            agent = new https.Agent({ ca: pem, rejectUnauthorized: true });
+        } else {
+            mode = `pinned:${config.bridgeCaPath}:${cert.fingerprint256}`;
+            agent = new PinnedAgent(cert.fingerprint256);
+        }
+    } else if (SERVER_IS_LOCAL) {
+        // Next to the server: pin whatever certificate it is configured to use.
+        try {
+            const cert = new crypto.X509Certificate(fs.readFileSync(config.tlsCertPath));
+            mode = `pinned:${config.tlsCertPath}:${cert.fingerprint256}`;
+            agent = new PinnedAgent(cert.fingerprint256);
+        } catch (err) {
+            // Not there yet (first start: the server is still generating it).
+        }
+    }
+
+    if (mode === 'insecure' && config.adminToken && !SERVER_IS_LOCAL) {
+        log.error(`BRIDGE_SERVER_URL (${config.bridgeServerUrl}) è su un'altra macchina e il suo certificato non può essere verificato: `
+            + 'ADMIN_TOKEN non viene inviato. Copiare qui il certificato del server e impostare BRIDGE_CA_PATH.');
+        return null;
+    }
+
+    if (mode !== lastTlsMode) {
+        lastTlsMode = mode;
+        if (mode === 'insecure') {
+            log.warn('Certificato del server NON verificato'
+                + (SERVER_IS_LOCAL ? ` (${config.tlsCertPath} non leggibile).` : ' (server remoto: impostare BRIDGE_CA_PATH per verificarlo).'));
+        } else if (mode.startsWith('pinned:')) {
+            log.info(`Certificato del server verificato (pinning di ${config.bridgeCaPath || config.tlsCertPath}).`);
+        } else {
+            log.info(`Certificato del server verificato con la CA ${config.bridgeCaPath}.`);
+        }
+    }
+    return agent;
+}
+
+const initialAgent = createAgent();
+if (!initialAgent) {
+    process.exit(1);
+}
+
 const socket = io(config.bridgeServerUrl, {
     reconnectionAttempts: 5,
     reconnectionDelay: 3000,
-    // The server uses a self-signed certificate.
-    agent: new https.Agent({ rejectUnauthorized: false })
+    agent: initialAgent,
+    // Admin role; the token is needed only when the server has ADMIN_TOKEN set.
+    auth: { role: 'admin', ...(config.adminToken ? { token: config.adminToken } : {}) },
+});
+
+socket.io.on('reconnect_attempt', () => {
+    // Keep the previous agent if the trust material became unusable meanwhile.
+    socket.io.opts.agent = createAgent() || socket.io.opts.agent;
 });
 
 socket.on('connect', () => {
@@ -64,7 +212,14 @@ socket.on('disconnect', (reason) => {
 });
 
 socket.on('connect_error', (err) => {
-    log.error(`Errore di connessione a Socket.IO: ${err.message}. Nuovo tentativo tra 3 secondi...`);
+    const code = err.data && err.data.code;
+    if (typeof code === 'string' && code.startsWith('ADMIN_AUTH_')) {
+        // The server refused the handshake: Socket.IO does not retry by itself.
+        log.error(`Il server ha rifiutato il bridge (${code}): controllare che ADMIN_TOKEN sia lo stesso del server, poi riavviare il bridge.`);
+        return;
+    }
+    log.error(`Errore di connessione a Socket.IO: ${err.message}. Nuovo tentativo tra 3 secondi...`
+        + (lastTlsMode === 'insecure' ? '' : ' (Se il server è attivo, il suo certificato non corrisponde a quello atteso dal bridge.)'));
 });
 
 socket.io.on('reconnect_failed', () => {
@@ -117,6 +272,34 @@ oscServer.on('error', (err) => {
     log.error('Errore del server OSC:', err.message);
 });
 
+if (config.oscAllowedSources.length > 0) {
+    log.info(`OSC accettato solo da: ${config.oscAllowedSources.join(', ')}`);
+} else if (!['127.0.0.1', 'localhost'].includes(config.oscListenHost)) {
+    log.warn(`OSC accettato da qualsiasi indirizzo su ${config.oscListenHost}:${config.oscListenPort}`
+        + (config.adminToken ? ' (aggira ADMIN_TOKEN)' : '')
+        + ': su una rete condivisa impostare OSC_ALLOWED_SOURCES oppure OSC_LISTEN_HOST=127.0.0.1.');
+}
+
+/** Last warning per refused source address, to log at most one every 10 s. @type {Map<string, number>} */
+const refusedSources = new Map();
+
+/**
+ * @param {{ address: string }|undefined} rinfo - UDP sender, as given by node-osc.
+ * @returns {boolean} `true` if the sender may send commands (`OSC_ALLOWED_SOURCES`).
+ */
+function isSourceAllowed(rinfo) {
+    if (config.oscAllowedSources.length === 0) return true;
+    const address = rinfo && rinfo.address;
+    if (config.oscAllowedSources.includes(address)) return true;
+    const now = Date.now();
+    if (now - (refusedSources.get(address) || 0) > 10000) {
+        if (refusedSources.size > 1000) refusedSources.clear();
+        refusedSources.set(address, now);
+        log.warn(`OSC ignorato: sorgente ${address} non presente in OSC_ALLOWED_SOURCES`);
+    }
+    return false;
+}
+
 /**
  * Target of the next commands: a clientId, a nickname or `'all'`.
  * Changed with `/command/setTarget`.
@@ -133,9 +316,11 @@ let currentTarget = TARGET_ALL;
  * malformed payloads are ignored there, with a warning in the server log).
  *
  * @param {Array<string|number|boolean>} msg - `[address, ...args]` as delivered by node-osc.
+ * @param {{ address: string, port: number }} rinfo - UDP sender.
  * @returns {void}
  */
-oscServer.on('message', (msg) => {
+oscServer.on('message', (msg, rinfo) => {
+    if (!isSourceAllowed(rinfo)) return;
     const [address, ...args] = msg;
     log.debug(`Ricevuto OSC: ${address} | Argomenti: ${args}`);
 
@@ -146,7 +331,7 @@ oscServer.on('message', (msg) => {
         opacity: null,
     };
 
-    if (CLIP_TRIGGERS[address]) {
+    if (Object.prototype.hasOwnProperty.call(CLIP_TRIGGERS, address)) {
         commandPayload.command = 'changeVideoAndPlay';
         commandPayload.videoId = CLIP_TRIGGERS[address];
     } else {

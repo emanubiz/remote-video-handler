@@ -111,7 +111,7 @@
  * Partial state sent by a client with `clientStatusUpdate`.
  *
  * @typedef {Partial<Pick<ClientState,
- *   'status' | 'clientVideoStatus' | 'currentVideoId' | 'currentVideoFilename' |
+ *   'clientVideoStatus' | 'currentVideoId' | 'currentVideoFilename' |
  *   'opacity' | 'videoDownloadStatus' | 'downloadProgress' | 'nickname' | 'error'>>} ClientStatusUpdate
  */
 
@@ -131,20 +131,45 @@ const TARGET_ALL = 'all';
 /** Connection status values. */
 const STATUS = Object.freeze({ CONNECTED: 'Connesso', DISCONNECTED: 'Disconnesso' });
 
-/** Allowed client ids: the server generates `client-xxxxxxxxx`. */
-const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+/**
+ * Allowed client ids: only the shape the server itself generates
+ * (`client-` + url-safe characters). The fixed prefix also keeps names such
+ * as `__proto__` or `constructor` out of every id-keyed structure.
+ */
+const CLIENT_ID_PATTERN = /^client-[A-Za-z0-9_-]{1,56}$/;
 
-/** Fields a client may set through `clientStatusUpdate`, with their checks. */
+/** Playback statuses a client may report. @type {ReadonlyArray<ClientVideoStatus>} */
+const CLIENT_VIDEO_STATUSES = Object.freeze(['playing', 'paused', 'ended', 'unknown']);
+
+/** Download statuses a client may report. @type {ReadonlyArray<VideoDownloadStatus>} */
+const VIDEO_DOWNLOAD_STATUSES = Object.freeze(['pending', 'complete', 'error', 'not_supported']);
+
+/** Maximum lengths of the strings accepted from the network. */
+const MAX_LENGTH = Object.freeze({ nickname: 64, target: 128, videoId: 255, error: 500 });
+
+/**
+ * Fields a client may set through `clientStatusUpdate`. Each entry returns
+ * the value to store, or `undefined` to drop the field.
+ *
+ * `status` (the connection status) is not here: it is owned by the server.
+ *
+ * @type {Readonly<Record<string, (value: unknown) => unknown>>}
+ */
 const STATUS_UPDATE_FIELDS = Object.freeze({
-    status: isStringOrNull,
-    clientVideoStatus: isStringOrNull,
-    currentVideoId: isStringOrNull,
-    currentVideoFilename: isStringOrNull,
-    opacity: isOpacity,
-    videoDownloadStatus: isStringOrNull,
-    downloadProgress: isDownloadProgress,
-    nickname: isNonEmptyString,
-    error: isStringOrNull,
+    clientVideoStatus: value => (CLIENT_VIDEO_STATUSES.includes(value) ? value : undefined),
+    currentVideoId: value => (isShortStringOrNull(value, MAX_LENGTH.videoId) ? value : undefined),
+    currentVideoFilename: value => (isShortStringOrNull(value, MAX_LENGTH.videoId) ? value : undefined),
+    opacity: value => (isOpacity(value) ? value : undefined),
+    videoDownloadStatus: value => (VIDEO_DOWNLOAD_STATUSES.includes(value) ? value : undefined),
+    // Copied field by field: nothing else the peer put in the object is kept.
+    downloadProgress: value => (isDownloadProgress(value)
+        ? { cachedCount: value.cachedCount, totalCount: value.totalCount }
+        : undefined),
+    nickname: value => normalizeNickname(value) ?? undefined,
+    error: value => {
+        if (value === null) return null;
+        return typeof value === 'string' ? value.slice(0, MAX_LENGTH.error) : undefined;
+    },
 });
 
 // ---------------------------------------------------------------------------
@@ -169,10 +194,27 @@ function isNonEmptyString(value) {
 
 /**
  * @param {unknown} value
- * @returns {boolean} `true` for strings and `null`.
+ * @param {number} maxLength - Longest accepted string.
+ * @returns {boolean} `true` for `null` and for strings up to `maxLength` characters.
  */
-function isStringOrNull(value) {
-    return value === null || typeof value === 'string';
+function isShortStringOrNull(value, maxLength) {
+    return value === null || (typeof value === 'string' && value.length <= maxLength);
+}
+
+/**
+ * Cleans a nickname received from the network: control characters removed,
+ * trimmed, cut to {@link MAX_LENGTH}.nickname characters.
+ *
+ * @param {unknown} value
+ * @returns {string|null} The nickname to use, or `null` if nothing usable is left.
+ * @example
+ * normalizeNickname('  Schermo 1\n'); // => 'Schermo 1'
+ */
+function normalizeNickname(value) {
+    if (typeof value !== 'string') return null;
+    // eslint-disable-next-line no-control-regex
+    const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').trim().slice(0, MAX_LENGTH.nickname).trim();
+    return clean.length > 0 ? clean : null;
 }
 
 /**
@@ -210,7 +252,8 @@ function isValidClientId(value) {
  * Validates a `registerClient` payload.
  *
  * An invalid or missing `suggestedId` is not an error: it is normalised to
- * `null` and the server generates a new id, as it always did.
+ * `null` and the server generates a new id, as it always did. The nickname
+ * is cleaned with {@link normalizeNickname} (max 64 characters).
  *
  * @param {unknown} payload - Raw payload received from the socket.
  * @returns {ValidationResult<RegisterClientPayload>} The normalised payload or an error.
@@ -220,12 +263,13 @@ function isValidClientId(value) {
  */
 function validateRegisterClient(payload) {
     if (!isPlainObject(payload)) return { ok: false, error: 'payload must be an object' };
-    if (!isNonEmptyString(payload.nickname)) return { ok: false, error: 'nickname must be a non-empty string' };
+    const nickname = normalizeNickname(payload.nickname);
+    if (nickname === null) return { ok: false, error: 'nickname must be a non-empty string' };
     return {
         ok: true,
         value: {
             suggestedId: isValidClientId(payload.suggestedId) ? payload.suggestedId : null,
-            nickname: payload.nickname,
+            nickname,
         },
     };
 }
@@ -245,10 +289,21 @@ function validateRegisterClient(payload) {
  */
 function validateAdminCommand(payload) {
     if (!isPlainObject(payload)) return { ok: false, error: 'payload must be an object' };
-    const { targetClientId, command, videoId = null, opacity = null } = payload;
-    if (!isNonEmptyString(targetClientId)) return { ok: false, error: 'targetClientId must be a non-empty string' };
-    if (!ADMIN_COMMANDS.includes(command)) return { ok: false, error: `unknown command "${command}"` };
-    if (!isStringOrNull(videoId)) return { ok: false, error: 'videoId must be a string or null' };
+    // Own properties only: nothing may be picked up from the prototype chain.
+    const own = (key) => (Object.prototype.hasOwnProperty.call(payload, key) ? payload[key] : undefined);
+    const targetClientId = own('targetClientId');
+    const command = own('command');
+    const videoId = own('videoId') ?? null;
+    const opacity = own('opacity') ?? null;
+    if (!isNonEmptyString(targetClientId) || targetClientId.length > MAX_LENGTH.target) {
+        return { ok: false, error: `targetClientId must be a non-empty string (max ${MAX_LENGTH.target} characters)` };
+    }
+    if (typeof command !== 'string' || !ADMIN_COMMANDS.includes(command)) {
+        return { ok: false, error: `unknown command "${String(command).slice(0, 40)}"` };
+    }
+    if (!isShortStringOrNull(videoId, MAX_LENGTH.videoId)) {
+        return { ok: false, error: `videoId must be a string (max ${MAX_LENGTH.videoId} characters) or null` };
+    }
     if (command === 'setOpacity' && !isOpacity(opacity)) {
         return { ok: false, error: 'opacity must be a number between 0 and 1' };
     }
@@ -257,8 +312,10 @@ function validateAdminCommand(payload) {
 
 /**
  * Keeps only the known, well-typed fields of a `clientStatusUpdate`.
- * Unknown fields (e.g. `socketId`, `clientId`) and fields with the wrong type
- * are dropped, so a client can't corrupt server-owned state.
+ * Unknown fields (e.g. `socketId`, `clientId`, `status`), fields with the
+ * wrong type, unknown enum values and over-long strings are dropped, so a
+ * client can't corrupt server-owned state or make the server store (and
+ * broadcast) arbitrary data.
  *
  * @param {unknown} update - Raw status update.
  * @returns {ClientStatusUpdate} A sanitised copy (possibly empty).
@@ -270,10 +327,10 @@ function sanitizeStatusUpdate(update) {
     /** @type {Record<string, unknown>} */
     const clean = {};
     if (!isPlainObject(update)) return clean;
-    for (const [field, check] of Object.entries(STATUS_UPDATE_FIELDS)) {
-        if (Object.prototype.hasOwnProperty.call(update, field) && check(update[field])) {
-            clean[field] = update[field];
-        }
+    for (const [field, normalize] of Object.entries(STATUS_UPDATE_FIELDS)) {
+        if (!Object.prototype.hasOwnProperty.call(update, field)) continue;
+        const value = normalize(update[field]);
+        if (value !== undefined) clean[field] = value;
     }
     return /** @type {ClientStatusUpdate} */ (clean);
 }
@@ -283,8 +340,10 @@ module.exports = {
     VIDEO_CHANGE_COMMANDS,
     TARGET_ALL,
     STATUS,
+    MAX_LENGTH,
     isValidClientId,
     isOpacity,
+    normalizeNickname,
     validateRegisterClient,
     validateAdminCommand,
     sanitizeStatusUpdate,

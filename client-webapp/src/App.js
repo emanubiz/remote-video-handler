@@ -436,6 +436,7 @@ function App() {
                         value={pendingNickname}
                         onChange={(e) => setPendingNickname(e.target.value)}
                         placeholder="Es: Il tuo nickname"
+                        maxLength={64}
                         onKeyDown={(e) => {
                             if (e.key === 'Enter') handleConnect();
                         }}

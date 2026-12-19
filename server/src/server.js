@@ -16,11 +16,13 @@ const selfsigned = require('selfsigned');
 const config = require('./config');
 const app = require('./app');
 const initializeSocketIO = require('./sockets');
+const security = require('./security');
 const log = require('./utils/logger').createLogger('SERVER');
 
 /**
  * Generates a self-signed certificate (CN=localhost, 365 days, RSA 2048)
- * if the configured key or certificate file is missing.
+ * if the configured key or certificate file is missing. The private key is
+ * written with mode `0600`.
  *
  * @returns {Promise<void>} Resolves once both files exist.
  * @throws {Error} If the certificate folder or files can't be written.
@@ -33,7 +35,15 @@ async function ensureCertificate() {
     fs.mkdirSync(config.certDir, { recursive: true });
     const attrs = [{ name: 'commonName', value: 'localhost' }];
     const pems = await selfsigned.generate(attrs, { days: 365, keySize: 2048, algorithm: 'sha256' });
-    fs.writeFileSync(config.tlsKeyPath, pems.private);
+    // Private key readable by the owner only (no effect on Windows).
+    fs.writeFileSync(config.tlsKeyPath, pems.private, { mode: 0o600 });
+    try {
+        // `mode` only applies when the file is created: also cover a key file
+        // that already existed and is being overwritten.
+        fs.chmodSync(config.tlsKeyPath, 0o600);
+    } catch (err) {
+        log.warn(`Impossibile restringere i permessi di ${config.tlsKeyPath}: ${err.message}`);
+    }
     fs.writeFileSync(config.tlsCertPath, pems.cert);
     log.info(`Certificati generati in ${config.certDir}`);
 }
@@ -75,6 +85,7 @@ async function startServer() {
     });
 
     log.info(`Server HTTPS in ascolto su ${config.host}:${config.port}`);
+    security.logStartupSummary();
     log.info(`Dashboard Admin disponibile su https://localhost:${config.port}/admin`);
     log.info(`Client PWA disponibile su https://localhost:${config.port}/client`);
     const hosts = config.publicHost ? [config.publicHost] : lanAddresses();

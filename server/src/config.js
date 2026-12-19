@@ -64,6 +64,33 @@ function dir(name, fallback) {
     return path.resolve(process.cwd(), str(name, fallback));
 }
 
+/**
+ * Reads a non-negative integer (limits, where `0` means "no limit").
+ *
+ * @param {string} name - Environment variable name.
+ * @param {number} fallback - Value used when the variable is unset or empty.
+ * @returns {number} An integer >= 0.
+ * @throws {Error} If the variable is set but is not a non-negative integer.
+ */
+function limit(name, fallback) {
+    const raw = str(name, String(fallback));
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 0) {
+        throw new Error(`Invalid ${name}="${raw}": expected an integer >= 0 (0 = no limit)`);
+    }
+    return value;
+}
+
+/**
+ * Reads a comma-separated list.
+ *
+ * @param {string} name - Environment variable name.
+ * @returns {string[]} Trimmed, non-empty items (empty array when unset).
+ */
+function list(name) {
+    return str(name, '').split(',').map(item => item.trim()).filter(Boolean);
+}
+
 const PORT = port('PORT', 3000);
 const CERT_DIR = dir('CERT_DIR', './cert');
 const STATIC_DIR = dir('STATIC_DIR', path.join(SERVER_DIR, 'static'));
@@ -76,6 +103,12 @@ const STATIC_DIR = dir('STATIC_DIR', path.join(SERVER_DIR, 'static'));
  *   host: string,
  *   publicHost: string,
  *   logLevel: string,
+ *   adminToken: string,
+ *   allowedOrigins: string[],
+ *   maxClients: number,
+ *   maxConnectionsPerIp: number,
+ *   clientEventRate: number,
+ *   adminEventRate: number,
  *   certDir: string,
  *   tlsKeyPath: string,
  *   tlsCertPath: string,
@@ -86,6 +119,8 @@ const STATIC_DIR = dir('STATIC_DIR', path.join(SERVER_DIR, 'static'));
  *   oscListenHost: string,
  *   oscListenPort: number,
  *   bridgeServerUrl: string,
+ *   bridgeCaPath: string,
+ *   oscAllowedSources: string[],
  *   oscSenderHost: string,
  *   oscSenderPort: number
  * }>}
@@ -96,6 +131,22 @@ const config = Object.freeze({
     host: str('HOST', '0.0.0.0'),
     publicHost: str('PUBLIC_HOST', ''),
     logLevel: str('LOG_LEVEL', 'info').toLowerCase(),
+
+    // Security (all optional: see docs/CONFIGURATION.md#security)
+    // Shared secret for the admin dashboard and the OSC bridge. Empty = no
+    // authentication (anyone who reaches the server can control the screens).
+    adminToken: str('ADMIN_TOKEN', ''),
+    // Extra browser origins allowed to call the API / Socket.IO, besides the
+    // server's own origin and loopback origins. `*` allows every origin.
+    allowedOrigins: list('ALLOWED_ORIGINS'),
+    // Maximum number of client records kept in memory (0 = no limit).
+    maxClients: limit('MAX_CLIENTS', 500),
+    // Maximum simultaneous Socket.IO connections from one IP (0 = no limit).
+    maxConnectionsPerIp: limit('MAX_CONNECTIONS_PER_IP', 50),
+    // Events per second accepted from one screen socket (0 = no limit).
+    clientEventRate: limit('CLIENT_EVENT_RATE', 50),
+    // Admin events per second accepted from one admin socket (0 = no limit).
+    adminEventRate: limit('ADMIN_EVENT_RATE', 500),
 
     // TLS
     certDir: CERT_DIR,
@@ -112,6 +163,10 @@ const config = Object.freeze({
     oscListenHost: str('OSC_LISTEN_HOST', '0.0.0.0'),
     oscListenPort: port('OSC_LISTEN_PORT', 9000),
     bridgeServerUrl: str('BRIDGE_SERVER_URL', `https://localhost:${PORT}`),
+    // Certificate the bridge trusts (empty = the server certificate, TLS_CERT_PATH).
+    bridgeCaPath: str('BRIDGE_CA_PATH', '') ? dir('BRIDGE_CA_PATH', '') : '',
+    // Source IPs allowed to send OSC (empty = any source).
+    oscAllowedSources: list('OSC_ALLOWED_SOURCES'),
 
     // OSC test sender (server/scripts/osc-sender.js)
     oscSenderHost: str('OSC_SENDER_HOST', '127.0.0.1'),
