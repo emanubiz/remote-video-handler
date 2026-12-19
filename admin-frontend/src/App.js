@@ -47,6 +47,9 @@ const SERVER_URL = process.env.REACT_APP_SERVER_URL
 /** `localStorage` key of the admin token. */
 const TOKEN_STORAGE_KEY = 'adminToken';
 
+/** Minimum interval between opacity `adminCommand` emits per client (25 Hz). */
+const OPACITY_THROTTLE_MS = 40;
+
 /** Messages for the handshake errors sent by the server (`err.data.code`). */
 const AUTH_MESSAGES = {
     ADMIN_AUTH_REQUIRED: 'Questo server richiede il token admin.',
@@ -69,43 +72,52 @@ const readStoredToken = () => {
  * Root component of the admin dashboard.
  *
  * Global panel: play/pause all, choose a video and load+play it on all
- * clients. Per client: status, video selector, opacity slider,
- * "Carica e Avvia" and play/pause (enabled once the client reports
- * `videoDownloadStatus === 'complete'`).
+ * clients. Per client: status, video selector, opacity slider (throttled with
+ * trailing emit), "Carica e Avvia" and play/pause (enabled once the client
+ * reports `videoDownloadStatus === 'complete'`).
  *
  * @returns {JSX.Element}
  */
 function App() {
-
     const [clients, setClients] = useState([]);
     const [videos, setVideos] = useState([]);
+    const [videosError, setVideosError] = useState(null);
+    const [isConnected, setIsConnected] = useState(false);
     const [selectedVideoId, setSelectedVideoId] = useState('');
     const [clientSelectedVideos, setClientSelectedVideos] = useState({});
+    const [pendingOpacities, setPendingOpacities] = useState({});
     const [adminToken, setAdminToken] = useState(readStoredToken);
-    const [authError, setAuthError] = useState(null); // One of the AUTH_MESSAGES keys, or null
-    const [pendingToken, setPendingToken] = useState(''); // Value of the token input
-    const [connectAttempt, setConnectAttempt] = useState(0); // Bumped to retry with the same token
+    const [authError, setAuthError] = useState(null);
+    const [pendingToken, setPendingToken] = useState('');
+    const [connectAttempt, setConnectAttempt] = useState(0);
 
     const socketRef = useRef(null);
     const selectRefs = useRef({});
+    const opacityThrottleRef = useRef({});
 
     /**
      * Loads the video list and selects the first video if none is selected.
+     * Validates `response.ok` and array shape so server errors never crash the UI.
      * @returns {Promise<void>}
      */
     const fetchVideos = useCallback(async () => {
         try {
             const response = await fetch(`${SERVER_URL}/api/videos`);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
             const data = await response.json();
+            if (!Array.isArray(data)) {
+                throw new Error('Risposta lista video non valida');
+            }
+            setVideosError(null);
             setVideos(data);
-            // Functional update: no dependency on selectedVideoId, so this callback
-            // (and the socket effect that uses it) is created only once instead of
-            // reconnecting the socket every time the global video changes.
             if (data.length > 0) {
                 setSelectedVideoId(prev => prev || data[0].id);
             }
         } catch (error) {
             console.error('[ADMIN] Errore nel recuperare la lista dei video:', error);
+            setVideosError(`Impossibile leggere la lista video (${error.message}).`);
         }
     }, []);
 
@@ -130,24 +142,23 @@ function App() {
     }, [adminToken]);
 
     useEffect(() => {
-        // `role: 'admin'` asks the server for the admin role; the token is
-        // checked only when the server has ADMIN_TOKEN set.
-        socketRef.current = io(SERVER_URL, {
+        const socket = io(SERVER_URL, {
             auth: { role: 'admin', ...(adminToken ? { token: adminToken } : {}) },
         });
-        const socket = socketRef.current;
+        socketRef.current = socket;
 
         socket.on('connect', () => {
             console.log('[ADMIN] Connesso al server Socket.IO');
+            setIsConnected(true);
             setAuthError(null);
             fetchClients();
             fetchVideos();
         });
 
         socket.on('connect_error', (error) => {
+            setIsConnected(false);
             const code = error && error.data && error.data.code;
             if (AUTH_MESSAGES[code]) {
-                // Refused by the server: Socket.IO doesn't retry, ask for the token.
                 console.warn(`[ADMIN] Accesso rifiutato dal server: ${code}`);
                 setAuthError(code);
             }
@@ -155,6 +166,7 @@ function App() {
 
         socket.on('disconnect', () => {
             console.log('[ADMIN] Disconnesso dal server Socket.IO');
+            setIsConnected(false);
         });
 
         socket.on('clientListUpdate', (updatedClients) => {
@@ -163,16 +175,16 @@ function App() {
             }
         });
 
+        const throttleMap = opacityThrottleRef.current;
         return () => {
+            Object.values(throttleMap).forEach((entry) => {
+                if (entry.timer) clearTimeout(entry.timer);
+            });
             socket.disconnect();
+            socketRef.current = null;
         };
     }, [adminToken, connectAttempt, fetchClients, fetchVideos]);
 
-    /**
-     * Stores the typed token and reconnects with it.
-     * @param {React.FormEvent} event
-     * @returns {void}
-     */
     const handleTokenSubmit = (event) => {
         event.preventDefault();
         const token = pendingToken.trim();
@@ -188,10 +200,6 @@ function App() {
         setConnectAttempt(n => n + 1);
     };
 
-    /**
-     * Forgets the stored token (the dashboard will ask for it again).
-     * @returns {void}
-     */
     const handleLogout = () => {
         try {
             localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -199,6 +207,7 @@ function App() {
             console.warn('[ADMIN] Impossibile rimuovere il token:', e.message);
         }
         setClients([]);
+        setIsConnected(false);
         setAdminToken('');
     };
 
@@ -206,51 +215,32 @@ function App() {
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
                 if (socketRef.current && socketRef.current.connected) {
-                    console.log('[ADMIN] La scheda è tornata visibile, richiedo sync dello stato.');
                     socketRef.current.emit('requestAdminStateSync');
                 }
             }
         };
 
         document.addEventListener('visibilitychange', handleVisibilityChange);
-
         return () => {
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
     }, []);
 
     /**
-     * Emits an `adminCommand` and refreshes the client list shortly after.
-     * Does nothing while disconnected.
-     *
-     * @param {string} targetClientId - A clientId or `'all'`.
-     * @param {'play'|'pause'|'changeVideo'|'changeVideoAndPlay'|'setOpacity'} command
-     * @param {string|null} [videoId=selectedVideoId] - For video changes.
-     * @param {number|null} [newOpacity=null] - For `setOpacity`, 0..1.
-     * @returns {void}
-     * @example
-     * sendCommand('all', 'changeVideoAndPlay', 'intro.mp4');
+     * Emits an `adminCommand` over Socket.IO. Relies on pushed
+     * `clientListUpdate` instead of scheduling a redundant REST poll.
      */
-    const sendCommand = (targetClientId, command, videoId = selectedVideoId, newOpacity = null) => {
+    const sendCommand = useCallback((targetClientId, command, videoId = selectedVideoId, newOpacity = null) => {
         if (socketRef.current && socketRef.current.connected) {
             socketRef.current.emit('adminCommand', {
                 targetClientId,
                 command,
                 videoId,
-                opacity: newOpacity
-            }); 
-            setTimeout(fetchClients, 200);
+                opacity: newOpacity,
+            });
         }
-    };
+    }, [selectedVideoId]);
 
-    /**
-     * Sends a command choosing the right video: the global selection for
-     * `'all'`, otherwise the client's own selector (falling back to the global one).
-     *
-     * @param {string} targetClientId - A clientId or `'all'`.
-     * @param {'play'|'pause'|'changeVideo'|'changeVideoAndPlay'} command
-     * @returns {void}
-     */
     const sendClientCommand = (targetClientId, command) => {
         let videoIdToUse = selectedVideoId;
 
@@ -270,32 +260,70 @@ function App() {
     };
 
     /**
-     * Opacity slider handler: sends `setOpacity` on every input event.
-     * @param {string} clientId
-     * @param {number} newOpacity - 0..1
-     * @returns {void}
+     * Flushes any queued opacity value for `clientId` immediately.
      */
-    const handleClientOpacityChange = (clientId, newOpacity) => {
-        sendCommand(clientId, 'setOpacity', null, newOpacity);
-    };
+    const flushClientOpacity = useCallback((clientId) => {
+        const entry = opacityThrottleRef.current[clientId];
+        if (!entry) return;
+        if (entry.timer) {
+            clearTimeout(entry.timer);
+            entry.timer = null;
+        }
+        if (entry.pending !== null) {
+            const value = entry.pending;
+            entry.pending = null;
+            entry.lastSentAt = Date.now();
+            sendCommand(clientId, 'setOpacity', null, value);
+        }
+        setPendingOpacities(prev => {
+            if (!(clientId in prev)) return prev;
+            const next = { ...prev };
+            delete next[clientId];
+            return next;
+        });
+    }, [sendCommand]);
 
     /**
-     * Remembers the video chosen in a client's selector (nothing is sent yet).
-     * @param {string} clientId
-     * @param {string} videoId
-     * @returns {void}
+     * Opacity slider handler: throttled to ~25 Hz with guaranteed trailing emit.
      */
+    const handleClientOpacityChange = (clientId, newOpacity) => {
+        setPendingOpacities(prev => ({ ...prev, [clientId]: newOpacity }));
+        const now = Date.now();
+        let entry = opacityThrottleRef.current[clientId];
+        if (!entry) {
+            entry = { lastSentAt: 0, pending: null, timer: null };
+            opacityThrottleRef.current[clientId] = entry;
+        }
+
+        const elapsed = now - entry.lastSentAt;
+        if (elapsed >= OPACITY_THROTTLE_MS && !entry.timer) {
+            entry.lastSentAt = now;
+            entry.pending = null;
+            sendCommand(clientId, 'setOpacity', null, newOpacity);
+            return;
+        }
+
+        entry.pending = newOpacity;
+        if (!entry.timer) {
+            entry.timer = setTimeout(() => {
+                entry.timer = null;
+                if (entry.pending !== null) {
+                    const value = entry.pending;
+                    entry.pending = null;
+                    entry.lastSentAt = Date.now();
+                    sendCommand(clientId, 'setOpacity', null, value);
+                }
+            }, Math.max(0, OPACITY_THROTTLE_MS - elapsed));
+        }
+    };
+
     const handleClientVideoChange = (clientId, videoId) => {
         setClientSelectedVideos(prev => ({ ...prev, [clientId]: videoId }));
     };
 
-    /**
-     * @param {ClientState} client
-     * @returns {string} Label for the client's "Download" line.
-     */
-    const displayDownloadStatusAdmin = (client) => {
+    const displayCatalogStatusAdmin = (client) => {
         if (client.videoDownloadStatus === 'pending' && client.downloadProgress?.totalCount > 0) {
-            return `SCARICAMENTO: ${client.downloadProgress.cachedCount}/${client.downloadProgress.totalCount}`;
+            return `CARICAMENTO: ${client.downloadProgress.cachedCount}/${client.downloadProgress.totalCount}`;
         }
         return (client.videoDownloadStatus || 'pending').toUpperCase();
     };
@@ -325,16 +353,25 @@ function App() {
     return (
         <div className="AdminApp">
             <h1>Dashboard Amministratore</h1>
+            <p>
+                Server:{' '}
+                <span className={isConnected ? 'status-connesso' : 'status-disconnesso'}>
+                    {isConnected ? 'Connesso' : 'Disconnesso'}
+                </span>
+            </p>
             {adminToken && (
                 <button className="admin-logout" onClick={handleLogout}>Esci</button>
+            )}
+            {videosError && (
+                <p className="status-error">{videosError}</p>
             )}
 
             <div className="controls-section">
                 <h2>Pannello di Controllo Globale</h2>
 
                 <div className="global-controls-panel">
-                    <button onClick={() => sendClientCommand('all', 'play')}>▶️ Play Tutti</button>
-                    <button onClick={() => sendClientCommand('all', 'pause')}>⏸️ Pausa Tutti</button>
+                    <button disabled={!isConnected} onClick={() => sendClientCommand('all', 'play')}>▶️ Play Tutti</button>
+                    <button disabled={!isConnected} onClick={() => sendClientCommand('all', 'pause')}>⏸️ Pausa Tutti</button>
                 </div>
 
                 <div className="video-selection">
@@ -342,12 +379,16 @@ function App() {
                     <select
                         value={selectedVideoId}
                         onChange={(e) => setSelectedVideoId(e.target.value)}
+                        disabled={videos.length === 0}
                     >
                         {videos.map(video => (
                             <option key={video.id} value={video.id}>{video.name}</option>
                         ))}
                     </select>
-                    <button onClick={() => sendClientCommand('all', 'changeVideoAndPlay')}>
+                    <button
+                        disabled={!isConnected || !selectedVideoId}
+                        onClick={() => sendClientCommand('all', 'changeVideoAndPlay')}
+                    >
                         Carica e Avvia su Tutti
                     </button>
                 </div>
@@ -361,14 +402,19 @@ function App() {
                     <ul className="client-list">
                         {clients.map(client => {
                             const isPlaying = client.clientVideoStatus === 'playing';
+                            const displayOpacity = client.clientId in pendingOpacities
+                                ? pendingOpacities[client.clientId]
+                                : (client.opacity ?? 1);
+                            const actionsDisabled = !isConnected || client.videoDownloadStatus !== 'complete';
 
                             return (
                                 <li key={client.clientId} className="client-item">
                                     <h3>ID Client: {client.clientId}</h3>
+                                    <p>Nickname: {client.nickname}</p>
                                     <p>Stato: <span className={`status-${client.status.toLowerCase()}`}>{client.status}</span></p>
                                     <p>Video Attuale: {client.currentVideoFilename || 'Nessuno'}</p>
-                                    <p>Stato Video: <span className={`${(client.clientVideoStatus || 'stopped').toLowerCase()}`}>{client.clientVideoStatus || 'Sconosciuto'}</span></p>
-                                    <p>Download: {displayDownloadStatusAdmin(client)}
+                                    <p>Stato Video: <span className={`status-${(client.clientVideoStatus || 'stopped').toLowerCase()}`}>{client.clientVideoStatus || 'Sconosciuto'}</span></p>
+                                    <p>Catalogo video: {displayCatalogStatusAdmin(client)}
                                         {client.videoDownloadStatus === 'complete' && ' ✔'}
                                         {client.videoDownloadStatus === 'error' && ' ✖'}
                                     </p>
@@ -379,6 +425,7 @@ function App() {
                                             ref={el => (selectRefs.current[client.clientId] = el)}
                                             value={clientSelectedVideos[client.clientId] || client.currentVideoId || selectedVideoId}
                                             onChange={(e) => handleClientVideoChange(client.clientId, e.target.value)}
+                                            disabled={videos.length === 0}
                                         >
                                             {videos.map(video => (
                                                 <option key={video.id} value={video.id}>{video.name}</option>
@@ -387,25 +434,30 @@ function App() {
                                     </div>
 
                                     <div className="client-opacity-control">
-                                        <label>Opacità ({Math.round((client.opacity ?? 1) * 100)}%):</label>
+                                        <label>Opacità ({Math.round(displayOpacity * 100)}%):</label>
                                         <input
                                             type="range"
                                             min="0" max="1" step="0.01"
-                                            value={client.opacity ?? 1}
+                                            value={displayOpacity}
+                                            disabled={!isConnected}
                                             onChange={(e) => handleClientOpacityChange(client.clientId, parseFloat(e.target.value))}
+                                            onMouseUp={() => flushClientOpacity(client.clientId)}
+                                            onTouchEnd={() => flushClientOpacity(client.clientId)}
+                                            onPointerUp={() => flushClientOpacity(client.clientId)}
+                                            onBlur={() => flushClientOpacity(client.clientId)}
                                         />
                                     </div>
 
                                     <div className="client-actions">
                                         <button
                                             onClick={() => sendClientCommand(client.clientId, 'changeVideoAndPlay')}
-                                            disabled={client.videoDownloadStatus !== 'complete'}
+                                            disabled={actionsDisabled}
                                         >
                                             Carica e Avvia
                                         </button>
                                         <button
                                             onClick={() => sendClientCommand(client.clientId, isPlaying ? 'pause' : 'play')}
-                                            disabled={client.videoDownloadStatus !== 'complete'}
+                                            disabled={actionsDisabled}
                                         >
                                             {isPlaying ? '⏸ Pausa' : '▶️ Play'}
                                         </button>
