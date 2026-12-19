@@ -1,4 +1,20 @@
 /* eslint-disable no-restricted-globals */
+/**
+ * @file Workbox service worker of the client PWA (compiled by CRA into
+ * `service-worker.js`).
+ *
+ * NOTE: it is currently NOT active - `src/index.js` calls
+ * `serviceWorkerRegistration.unregister()`. When registered it would:
+ * - precache the app shell and serve navigations from `index.html`
+ *   (except `/admin` and `/videos`);
+ * - cache scripts, styles and images network-first (50 entries, 30 days);
+ * - cache `/videos/*.mp4` network-first in `videos-cache`;
+ * - on a `CACHE_VIDEOS` message, download the given video URLs into
+ *   `videos-cache` and report progress with `VIDEOS_CACHING_PROGRESS`,
+ *   then `VIDEOS_CACHING_COMPLETE` or `VIDEOS_CACHING_ERROR`.
+ *
+ * Offline video caching is a backlog item (Sprint G).
+ */
 
 import { clientsClaim } from 'workbox-core';
 import { ExpirationPlugin } from 'workbox-expiration';
@@ -46,6 +62,14 @@ registerRoute(
   })
 );
 
+/**
+ * Messages from the page:
+ * - `{ type: 'SKIP_WAITING' }`: activate the new worker immediately.
+ * - `{ type: 'CACHE_VIDEOS', videos: string[] }`: (re)download the video
+ *   URLs into `videos-cache`, posting progress back to the sender.
+ *
+ * @param {ExtendableMessageEvent} event
+ */
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();

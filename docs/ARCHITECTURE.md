@@ -1,0 +1,185 @@
+# Architecture
+
+## Components
+
+```mermaid
+flowchart TB
+    subgraph proc1["Process 1 - npm run server"]
+        direction TB
+        HTTPS["server.js<br/>HTTPS server + certificate"]
+        APP["app.js<br/>Express: /api, /videos, /admin, /client"]
+        IO["sockets/<br/>Socket.IO handlers"]
+        SVC["services/clients.service<br/>in-memory client registry"]
+        VID["services/videos.service<br/>video discovery"]
+        PROTO["protocol.js<br/>types + validation"]
+        SEC["security.js<br/>admin token, origins, headers, rate limit"]
+        HTTPS --> APP
+        APP --> SEC
+        IO --> SEC
+        HTTPS --> IO
+        IO --> PROTO
+        IO --> SVC
+        APP --> VID
+        SVC --> VID
+        IO --> VID
+    end
+    subgraph proc2["Process 2 - npm run start:bridge"]
+        BR["bridge/osc-bridge.js<br/>UDP :9000 -> Socket.IO client"]
+    end
+    FS[("server/static/videos<br/>*.mp4 *.webm *.ogg *.mov")]
+    ADMIN["admin-frontend<br/>React dashboard"]
+    CLIENT["client-webapp<br/>React player (one per screen)"]
+    OSC["Resolume / TouchDesigner"]
+
+    VID --> FS
+    APP -. static files .-> ADMIN
+    APP -. static files + videos .-> CLIENT
+    ADMIN <-- Socket.IO --> IO
+    CLIENT <-- Socket.IO --> IO
+    OSC -- OSC/UDP --> BR
+    BR <-- Socket.IO --> IO
+```
+
+| Component | Location | Responsibility |
+|-----------|----------|----------------|
+| HTTPS server | `server/src/server.js` | Creates the self-signed certificate if missing, starts HTTPS on `PORT`, attaches Socket.IO, prints the LAN URLs |
+| Express app | `server/src/app.js` | REST API, static videos (`/videos`), built frontends (`/admin`, `/client`) with SPA fallback |
+| REST routes | `server/src/api/` | `GET /api/videos`, `GET /api/clients` |
+| Socket handlers | `server/src/sockets/` | Every Socket.IO event: registration, status reports, admin commands, sync requests |
+| Protocol | `server/src/protocol.js` | Shared JSDoc types, command list, validation of every incoming payload |
+| Security | `server/src/security.js` | Optional admin token (with brute-force throttling), browser origin policy, security headers, per-socket rate limiter |
+| Clients service | `server/src/services/clients.service.js` | Registry of screens and their target state; applies admin commands |
+| Videos service | `server/src/services/videos.service.js` | Lists playable files in `VIDEOS_DIR` |
+| Config / logger | `server/src/config.js`, `server/src/utils/logger.js` | Environment configuration with defaults; leveled logs |
+| OSC bridge | `server/src/bridge/osc-bridge.js` | Separate process: OSC/UDP -> `adminCommand` over Socket.IO |
+| Client webapp | `client-webapp/` | One per screen: nickname, registration, fullscreen `<video>`, executes commands, reports status |
+| Admin dashboard | `admin-frontend/` | Lists screens, sends commands globally or per screen |
+
+The admin, the clients and the bridge all connect to the **same Socket.IO namespace** and use the same handlers. A socket has a role, decided at the handshake: *admin* (dashboard, bridge) or *screen*. Admin sockets join the `admins` room, the only one that receives the client list, and only they may send `adminCommand`. By default (`ADMIN_TOKEN` not set) every socket is an admin, so any device that can reach the server can control the screens; with `ADMIN_TOKEN` set a socket must present the token to become one (see [PROTOCOL.md](PROTOCOL.md#connection-and-authentication) and the [security review](CODE_REVIEW.md#security-review)).
+
+## Main flows
+
+### 1. Client registration
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User (screen)
+    participant C as Client webapp
+    participant S as Server
+    participant A as Admin
+
+    U->>C: opens /client, types nickname
+    Note over C: nickname and clientId<br/>saved in localStorage
+    C->>S: GET /api/videos
+    S-->>C: VideoInfo[] (status "complete")
+    C->>S: connect (Socket.IO)
+    C->>S: registerClient { suggestedId, nickname }
+    alt id missing, invalid or used by a connected client
+        S->>S: generate client-xxxxxxxxx
+    end
+    alt nickname used by a connected client
+        S->>S: nickname-NNN
+        S-->>C: nicknameUpdated "nickname-NNN"
+    end
+    S->>S: registerClient(): new record (first video, paused, opacity 1)<br/>or reattach existing record
+    S-->>A: clientListUpdate (broadcast)
+    S-->>C: videoCommand { command: "updateState", clientId, nickname, videoId, ... }
+    C->>C: save id/nickname, load video, apply opacity
+    C->>S: clientStatusUpdate(clientId, state)
+    S-->>A: clientListUpdate (broadcast)
+```
+
+### 2. Command from the admin
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Admin
+    participant S as Server
+    participant C1 as Client 1
+    participant C2 as Client 2 (disconnected)
+
+    A->>S: adminCommand { targetClientId: "all", command: "changeVideoAndPlay", videoId: "intro.mp4" }
+    S->>S: validateAdminCommand()
+    S->>S: handleAdminCommand(): look up video,<br/>update target state of every client
+    Note over S,C2: video changes are stored for disconnected<br/>clients too (applied when they reconnect)
+    S-->>C1: videoCommand { command, videoId, videoFilename, opacity, clientVideoStatus }
+    S-->>A: clientListUpdate (broadcast)
+    C1->>C1: load video, play on "loadeddata"
+    C1->>S: clientStatusUpdate { clientVideoStatus: "playing", ... }
+    S-->>A: clientListUpdate (broadcast)
+```
+
+### 3. OSC command to the clients
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Resolume / TouchDesigner
+    participant B as OSC bridge
+    participant S as Server
+    participant C as Client
+
+    B->>S: connect, requestAdminStateSync
+    S-->>B: clientListUpdate (kept as knownClients)
+    R->>B: /command/setTarget "Schermo 1"
+    Note over B: currentTarget = "Schermo 1"<br/>(stateful, default "all")
+    R->>B: /command/setOpacity 0.5
+    B->>S: adminCommand { targetClientId: "Schermo 1", command: "setOpacity", opacity: 0.5 }
+    S->>S: validate, resolve target by id or nickname
+    S-->>C: videoCommand { command: "setOpacity", opacity: 0.5, ... }
+    C->>C: page opacity = 0.5
+```
+
+### 4. Disconnection and reconnection
+
+When a socket closes, the server marks the client `Disconnesso` and clears its `socketId`, keeping the record. When the screen reconnects with the same `suggestedId`, the record is reattached and the client receives `updateState` with the stored video and opacity.
+
+## State kept by the server
+
+All state is **in memory** in `clients.service.js` (a `Map` keyed by `clientId`, at most `MAX_CLIENTS` records) and is lost on restart.
+
+```js
+clients = Map {
+  "client-Zk3J9x0a1b_Q" => {
+    clientId: "client-Zk3J9x0a1b_Q",
+    socketId: "aG5oi9tG_7vhZ-quAAAB",   // null while disconnected
+    nickname: "Schermo 1",
+    status: "Connesso",                  // or "Disconnesso"
+    currentVideoId: "intro.mp4",
+    currentVideoFilename: "intro.mp4",
+    opacity: 1,
+    clientVideoStatus: "playing",        // playing | paused | ended | unknown
+    videoDownloadStatus: "complete",     // pending | complete | error | not_supported
+    downloadProgress: { cachedCount: 3, totalCount: 3 }
+  }
+}
+```
+
+Two parties write to this record:
+
+| Field | Written by | Meaning |
+|-------|------------|---------|
+| `clientId`, `socketId`, `status` | server only | identity and connection |
+| `currentVideo*`, `opacity`, `clientVideoStatus` | server (commands) **and** client (reports) | what the screen should show / what it reports it shows |
+| `videoDownloadStatus`, `downloadProgress`, `nickname` | client reports | reported by the screen |
+
+Because the same fields hold both the *target* state (set by commands) and the *reported* state (set by the client), the admin sees whichever arrived last. Separating the two is a backlog item.
+
+Other state:
+
+- **Video list**: not cached; the folder is read on every request, registration and video command.
+- **OSC bridge**: the current target (`currentTarget`) and the last client list.
+- **Client webapp**: `clientId` and `nickname` in `localStorage`.
+
+## Current limits
+
+- **No time synchronisation**: each screen executes a command when it arrives. Network latency, decoding and loading times differ, so screens start at slightly different moments and drift during long videos. Sprint B of the [roadmap](ROADMAP.md) addresses this.
+- **No persistence**: a server restart forgets every screen's assignment (screens re-register, but start again from the first video).
+- **Authentication is opt-in**: without `ADMIN_TOKEN` anyone on the network can open `/admin`; OSC is never authenticated (it can only be restricted by sender IP or bound to localhost). See [DEPLOYMENT.md](DEPLOYMENT.md#on-a-shared-network).
+- **Screens are not authenticated**: anyone on the network can register as a screen and download the videos; a device that knows a disconnected screen's id can take its place.
+- **Offline caching disabled**: the service worker is unregistered, so videos are streamed from the server (cached by the browser for 1 hour). The "Download" status only means the video list was fetched.
+- **Reconnection race**: a screen that reconnects before the server notices its old connection dropped gets a new id (see CR-10 in [CODE_REVIEW.md](CODE_REVIEW.md)).
+- **Broadcast to every admin**: every state change sends the full client list to every admin socket (to every socket, screens included, when `ADMIN_TOKEN` is not set).
+- **Single process per role**: server and bridge are separate processes; if the bridge gives up reconnecting (5 attempts) it must be restarted.

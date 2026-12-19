@@ -1,23 +1,45 @@
+/**
+ * @file Express application: REST API, static videos and the two built
+ * frontends.
+ *
+ * | Path        | Content                                                    |
+ * |-------------|------------------------------------------------------------|
+ * | `/api/*`    | REST API ({@link module:api/videos}, {@link module:api/clients}) |
+ * | `/videos/*` | Video files from `VIDEOS_DIR` (MP4 cached 1 hour)          |
+ * | `/admin/*`  | Admin dashboard build (SPA fallback to `index.html`)       |
+ * | `/client/*` | Client PWA build (SPA fallback to `index.html`)            |
+ * | anything else | `404 Not Found`                                          |
+ *
+ * `express.static` rejects `..` segments, so `/videos/../x` can't escape
+ * the videos folder.
+ *
+ * Security (see {@link module:security}): security headers on every
+ * response, CORS only for allowed origins, `/api/clients` behind the admin
+ * token when `ADMIN_TOKEN` is set, and errors answered without stack traces.
+ *
+ * @module app
+ */
+
 const express = require('express');
-const cors = require('cors');
 const path = require('path');
-const fs = require('fs'); 
+const config = require('./config');
+const security = require('./security');
+const log = require('./utils/logger').createLogger('HTTP');
 
 const videosRoutes = require('./api/videos.routes');
 const clientsRoutes = require('./api/clients.routes');
 
+/** @type {import('express').Express} */
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+app.use(security.securityHeaders);
+app.use(security.corsMiddleware);
+// No body parser: the API is read-only, request bodies are never read.
 
-const adminBuildPath = path.join(__dirname, '..','static', 'admin-frontend'); 
-const clientBuildPath = path.join(__dirname, '..','static', 'client-webapp'); 
-const videosPath = path.join(__dirname,'..','static', 'videos'); 
-
-app.use('/videos', express.static(videosPath, {
-    setHeaders: (res, path, stat) => {
-        if (path.endsWith('.mp4')) {
+app.use('/videos', express.static(config.videosDir, {
+    setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.mp4')) {
             res.set('Cache-Control', 'public, max-age=3600');
         }
     }
@@ -26,18 +48,32 @@ app.use('/videos', express.static(videosPath, {
 app.use('/api', videosRoutes);
 app.use('/api', clientsRoutes);
 
-app.use('/admin', express.static(adminBuildPath));
+app.use('/admin', express.static(config.adminBuildDir));
 app.get(['/admin', '/admin/', '/admin/*'], (req, res) => {
-    res.sendFile(path.join(adminBuildPath, 'index.html'));
+    res.sendFile(path.join(config.adminBuildDir, 'index.html'));
 });
 
-app.use('/client', express.static(clientBuildPath));
+app.use('/client', express.static(config.clientBuildDir));
 app.get(['/client', '/client/', '/client/*'], (req, res) => {
-    res.sendFile(path.join(clientBuildPath, 'index.html'));
+    res.sendFile(path.join(config.clientBuildDir, 'index.html'));
 });
 
 app.get('*', (req, res) => {
     res.status(404).send('Not Found');
+});
+
+// Error handler: Express' default one sends the stack trace (with absolute
+// paths) to the peer unless NODE_ENV=production. Answer with the status only.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+    const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+    if (status >= 500) {
+        log.error(`Errore su ${req.method} ${req.originalUrl}:`, err);
+    } else {
+        log.debug(`Richiesta rifiutata (${status}) ${req.method} ${req.originalUrl}: ${err.message}`);
+    }
+    if (res.headersSent) return res.destroy();
+    res.status(status).type('text/plain').send(status >= 500 ? 'Internal Server Error' : 'Bad Request');
 });
 
 module.exports = app;

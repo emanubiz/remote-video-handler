@@ -340,3 +340,44 @@ button:disabled {
     .client-item .client-actions { flex-direction: column; }
     .client-item .client-actions button { width: 100%; }
 }
+
+/* Admin token form (shown when the server has ADMIN_TOKEN set) */
+.admin-login {
+    max-width: 420px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.admin-login input {
+    padding: 10px 12px;
+    border: 1px solid #475569;
+    border-radius: 8px;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: 1em;
+}
+
+.admin-login input:focus {
+    outline: none;
+    border-color: #60a5fa;
+}
+
+.admin-logout {
+    display: block;
+    margin: -15px 0 15px auto;
+    background: transparent;
+    color: #94a3b8;
+    border: 1px solid #475569;
+    padding: 6px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 0.8em;
+    text-transform: uppercase;
+}
+
+.admin-logout:hover {
+    color: #e2e8f0;
+    border-color: #94a3b8;
+}

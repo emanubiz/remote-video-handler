@@ -1,9 +1,24 @@
+/**
+ * @file Service worker registration helpers (from the CRA PWA template).
+ * `src/index.js` currently calls {@link unregister}.
+ */
+
+/** `true` when the page is served from localhost (enables extra SW checks). */
 const isLocalhost = Boolean(
   window.location.hostname === 'localhost' ||
     window.location.hostname === '[::1]' ||
     window.location.hostname.match(/^127(?:\.(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)){3}$/)
 );
 
+/**
+ * Registers `${PUBLIC_URL}/service-worker.js` after page load, in production
+ * builds only.
+ *
+ * @param {object} [config]
+ * @param {(registration: ServiceWorkerRegistration) => void} [config.onUpdate] - New content is waiting.
+ * @param {(registration: ServiceWorkerRegistration) => void} [config.onSuccess] - Content cached for offline use.
+ * @returns {void}
+ */
 export function register(config) {
   if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
     const publicUrl = new URL(process.env.PUBLIC_URL, window.location.href);
@@ -30,6 +45,13 @@ export function register(config) {
   }
 }
 
+/**
+ * Registers the worker and wires the update/success callbacks.
+ *
+ * @param {string} swUrl
+ * @param {object} [config] - See {@link register}.
+ * @returns {void}
+ */
 function registerValidSW(swUrl, config) {
   navigator.serviceWorker
     .register(swUrl)
@@ -66,6 +88,14 @@ function registerValidSW(swUrl, config) {
     });
 }
 
+/**
+ * On localhost: checks the worker file exists and is JavaScript; otherwise
+ * unregisters the old worker and reloads.
+ *
+ * @param {string} swUrl
+ * @param {object} [config] - See {@link register}.
+ * @returns {void}
+ */
 function checkValidServiceWorker(swUrl, config) {
   fetch(swUrl, {
     headers: { 'Service-Worker': 'script' },
@@ -90,6 +120,11 @@ function checkValidServiceWorker(swUrl, config) {
     });
 }
 
+/**
+ * Unregisters any active service worker for this origin/scope.
+ *
+ * @returns {void}
+ */
 export function unregister() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.ready

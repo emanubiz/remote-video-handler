@@ -1,14 +1,57 @@
+/**
+ * @file Client webapp (the "screen"): plays the video chosen by the server
+ * and executes the commands it receives over Socket.IO.
+ *
+ * Lifecycle:
+ * 1. First start: the user types a nickname (saved in localStorage).
+ * 2. The app connects and sends `registerClient { suggestedId, nickname }`.
+ * 3. The server answers `videoCommand { command: 'updateState', ... }`
+ *    with the assigned id/nickname and the state to apply.
+ * 4. Later `videoCommand`s (play, pause, changeVideo, changeVideoAndPlay,
+ *    setOpacity) drive the `<video>`; every change is reported back with
+ *    `clientStatusUpdate`.
+ *
+ * Payload shapes are documented in `docs/PROTOCOL.md`; the JSDoc types live
+ * in `server/src/protocol.js`.
+ */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import './App.css';
 
+/**
+ * Same origin as the page: the client is always served by the server it talks to.
+ * @type {string}
+ */
 const SERVER_URL = window.location.origin;
 
+/**
+ * @typedef {object} VideoCommand
+ * @property {'updateState'|'play'|'pause'|'changeVideo'|'changeVideoAndPlay'|'setOpacity'} command
+ * @property {string|null} [videoId]
+ * @property {string|null} [videoFilename]
+ * @property {number} [opacity] - 0..1
+ * @property {'playing'|'paused'|'ended'|'unknown'} [clientVideoStatus]
+ * @property {string} [clientId] - `updateState` only.
+ * @property {string} [nickname] - `updateState` only.
+ */
+
+/**
+ * Root component of the client webapp.
+ *
+ * Shows the nickname form until a nickname is stored, then a fullscreen,
+ * muted, looping `<video>` with a small status overlay. A click/tap anywhere
+ * requests fullscreen. The opacity command is applied to the whole page.
+ *
+ * Latest values are mirrored into refs so that the socket listeners (created
+ * once per connection) always read fresh state.
+ *
+ * @returns {JSX.Element}
+ */
 function App() {
     const [clientId, setClientId] = useState(localStorage.getItem('clientId') || null);
     const [nickname, setNickname] = useState(localStorage.getItem('nickname') || null);
-    const [pendingNickname, setPendingNickname] = useState(''); // Per l'input testuale
-    const [isRegistered, setIsRegistered] = useState(!!localStorage.getItem('nickname')); // Flag per indicare se il nickname è stato impostato
+    const [pendingNickname, setPendingNickname] = useState(''); // Value of the nickname input
+    const [isRegistered, setIsRegistered] = useState(!!localStorage.getItem('nickname')); // A nickname has been chosen
 
     const [currentVideoFilename, setCurrentVideoFilename] = useState(null);
     const [currentVideoId, setCurrentVideoId] = useState(null);
@@ -39,9 +82,22 @@ function App() {
         statusRef.current = status;
     }, [currentVideoId, currentVideoFilename, opacity, videoDownloadStatus, downloadProgress, status]);
 
+    /**
+     * Holds the function that reports this client's state to the server.
+     * Kept in a ref so callbacks created once can always call the latest version.
+     *
+     * @type {React.MutableRefObject<((update: object) => void) | undefined>}
+     */
     const sendClientStatusInternal = useRef();
 
     useEffect(() => {
+        /**
+         * Emits `clientStatusUpdate` with the full current state, overridden by
+         * `newStatusUpdate`. No-op while disconnected or before an id exists.
+         *
+         * @param {object} newStatusUpdate - Fields to override (e.g. `{ clientVideoStatus: 'playing' }`).
+         * @returns {void}
+         */
         sendClientStatusInternal.current = (newStatusUpdate) => {
             if (socketRef.current && socketRef.current.connected && clientId) {
                 const currentClientState = {
@@ -61,14 +117,34 @@ function App() {
         };
     }, [clientId, nickname]);
 
+    /**
+     * Requests fullscreen on the whole document (with vendor fallbacks).
+     * Bound to click/touch, because browsers only allow it after a user gesture.
+     *
+     * @returns {void}
+     */
     const enterFullscreen = useCallback(() => {
+        // Already fullscreen: nothing to do (avoids a request on every tap).
+        if (document.fullscreenElement || document.webkitFullscreenElement) return;
         const elem = document.documentElement;
-        if (elem.requestFullscreen) elem.requestFullscreen();
-        else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen();
-        else if (elem.msRequestFullscreen) elem.msRequestFullscreen();
-        console.log('[CLIENT] Entrato in modalità Fullscreen.');
+        const request = elem.requestFullscreen || elem.webkitRequestFullscreen || elem.msRequestFullscreen;
+        if (!request) return;
+        // requestFullscreen returns a Promise in modern browsers and rejects when the
+        // gesture is not allowed (e.g. some touchstart events): don't leave it unhandled.
+        Promise.resolve(request.call(elem))
+            .then(() => console.log('[CLIENT] Entrato in modalità Fullscreen.'))
+            .catch(e => console.warn('[CLIENT] Fullscreen non consentito:', e.message));
     }, []);
 
+    /**
+     * Fetches `GET /api/videos` and reports the "download" status.
+     *
+     * Despite the name, nothing is pre-downloaded while the service worker is
+     * disabled: once the list is fetched the status becomes `complete`
+     * (which enables the per-client buttons in the admin), `error` otherwise.
+     *
+     * @returns {Promise<void>}
+     */
     const preloadVideos = useCallback(async () => {
         console.log('[CLIENT] La funzionalità di precaricamento video tramite Service Worker è disabilitata.');
         try {
@@ -100,6 +176,12 @@ function App() {
         }
     }, []);
     
+    /*
+     * Socket lifecycle: connect, register, listen for commands.
+     * Re-runs (disconnect + reconnect) when clientId or nickname change, e.g.
+     * after the server assigns them - see docs/CODE_REVIEW.md (CR-11).
+     * The cleanup disconnects the socket, which removes all its listeners.
+     */
     useEffect(() => {
         if (!isRegistered || isConnectingRef.current) return;
         isConnectingRef.current = true;
@@ -137,6 +219,12 @@ function App() {
             localStorage.setItem('nickname', newNickname);
         });
 
+        /**
+         * Applies a command from the server to the `<video>` and the local
+         * state, then reports the new state if something changed.
+         *
+         * @param {VideoCommand} payload
+         */
         socketRef.current.on('videoCommand', ({ command, videoId, videoFilename, opacity: newOpacity, clientVideoStatus: newVideoStatus, clientId: assignedClientId, nickname: assignedNickname }) => {
             console.log('[CLIENT] Comando video ricevuto:', { command, videoId, videoFilename, newOpacity, newVideoStatus, assignedClientId, assignedNickname });
 
@@ -169,7 +257,7 @@ function App() {
                 case 'changeVideoAndPlay':
                     if (videoId !== currentVideoIdRef.current || videoFilename !== currentVideoFilenameRef.current) {
                         setCurrentVideoId(videoId);
-setCurrentVideoFilename(videoFilename);
+                        setCurrentVideoFilename(videoFilename);
                         console.log(`[CLIENT] Cambio video a: ${videoFilename} e avvio riproduzione.`);
                         clientStateChanged = true;
                         shouldAutoplayAfterLoad.current = true;
@@ -252,9 +340,11 @@ setCurrentVideoFilename(videoFilename);
         };
     }, [isRegistered, clientId, nickname, preloadVideos]);
 
+    // Loads the new source into the <video> whenever the file name changes.
     useEffect(() => {
         if (videoRef.current && currentVideoFilename) {
-            const videoSrc = `${SERVER_URL}/videos/${currentVideoFilename}`;
+            // Encode the name: files with spaces, '#' or '?' must still resolve.
+            const videoSrc = `${SERVER_URL}/videos/${encodeURIComponent(currentVideoFilename)}`;
             if (videoRef.current.src !== videoSrc) {
                 videoRef.current.src = videoSrc;
                 videoRef.current.load();
@@ -262,6 +352,12 @@ setCurrentVideoFilename(videoFilename);
         }
     }, [currentVideoFilename]);
 
+    /**
+     * `<video>` event handlers: report the real playback status to the server.
+     * Ignored while the tab is hidden (the browser may pause it on its own).
+     *
+     * @returns {void}
+     */
     const handleVideoPlay = useCallback(() => {
         if (document.hidden) return;
         if (sendClientStatusInternal.current) {
@@ -283,6 +379,12 @@ setCurrentVideoFilename(videoFilename);
         }
     }, []);
 
+    /**
+     * `loadeddata` handler: starts playback if the last command asked for it
+     * (`changeVideoAndPlay` / `play` received while the video was loading).
+     *
+     * @returns {void}
+     */
     const handleLoadedData = useCallback(() => {
         if (shouldAutoplayAfterLoad.current && videoRef.current) {
             videoRef.current.play().catch(e => console.error("[CLIENT] Errore nell'autoplay dopo caricamento dati:", e));
@@ -293,6 +395,9 @@ setCurrentVideoFilename(videoFilename);
         }
     }, []);
 
+    /**
+     * @returns {string} Label for the "Download Video" line of the overlay.
+     */
     const displayDownloadStatus = () => {
         if (videoDownloadStatus === 'pending' && downloadProgress.totalCount > 0) {
             return `SCARICAMENTO (browser): ${downloadProgress.cachedCount}/${downloadProgress.totalCount}`;
@@ -302,6 +407,12 @@ setCurrentVideoFilename(videoFilename);
         return videoDownloadStatus.toUpperCase();
     };
 
+    /**
+     * Saves the typed nickname and enables the connection effect.
+     * Shows an alert if the nickname is blank.
+     *
+     * @returns {void}
+     */
     const handleConnect = () => {
         if (pendingNickname.trim()) {
             const finalNickname = pendingNickname.trim();
@@ -325,7 +436,8 @@ setCurrentVideoFilename(videoFilename);
                         value={pendingNickname}
                         onChange={(e) => setPendingNickname(e.target.value)}
                         placeholder="Es: Il tuo nickname"
-                        onKeyPress={(e) => {
+                        maxLength={64}
+                        onKeyDown={(e) => {
                             if (e.key === 'Enter') handleConnect();
                         }}
                     />
