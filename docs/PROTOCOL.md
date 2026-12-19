@@ -2,6 +2,7 @@
 
 Everything that travels between the server, the clients (screens), the admin dashboard and the OSC bridge.
 
+- [Connection and authentication](#connection-and-authentication)
 - [Socket.IO events](#socketio-events)
 - [REST endpoints](#rest-endpoints)
 - [OSC](#osc)
@@ -9,22 +10,48 @@ Everything that travels between the server, the clients (screens), the admin das
 
 The types are defined with JSDoc in [`server/src/protocol.js`](../server/src/protocol.js), which also validates every incoming payload. Invalid payloads are **ignored** and a `WARN` line is written to the server log; they never crash the server.
 
-## Socket.IO events
+## Connection and authentication
 
-All parties connect to the default namespace of `https://<server>:<PORT>` (default port 3000).
+All parties connect to the default namespace of `https://<server>:<PORT>` (default port 3000). Limits and checks applied to every connection (configuration in [CONFIGURATION.md](CONFIGURATION.md#security)):
+
+- **Origin.** A browser page may connect (and call the REST API) only if it is served by this server, runs on `localhost`, or its origin is in `ALLOWED_ORIGINS`. Other origins are refused with HTTP `400` on **every** Socket.IO request (handshake, long-polling, WebSocket upgrade), so a session id is of no use to a foreign page. JSONP long-polling (`?j=`) is disabled, and a request that the browser marks `Sec-Fetch-Site: cross-site` without an `Origin` is refused. Programs that send no `Origin` header (the bridge, scripts) are not affected.
+- **Connections per IP:** `MAX_CONNECTIONS_PER_IP` (default 50). Beyond it the handshake fails with `TOO_MANY_CONNECTIONS`.
+- **Message size:** 100 kB per incoming message; a larger one closes that connection.
+- **Roles.** A socket is either a *screen* or an *admin*. Admin events (`adminCommand`, `requestAdminStateSync`) from a non-admin socket are dropped with a `WARN`, and only admins receive `clientListUpdate`.
+  - `ADMIN_TOKEN` not set (default): every socket is an admin, as it always was.
+  - `ADMIN_TOKEN` set: a socket is an admin only if it presents the token in the handshake. Screens connect without `auth` and need no token.
+
+```js
+// Admin dashboard / OSC bridge / your own controller
+const socket = io('https://192.168.1.50:3000', { auth: { role: 'admin', token: process.env.ADMIN_TOKEN } });
+socket.on('connect_error', (err) => console.log(err.data?.code)); // see the table below
+```
+
+| Handshake error (`err.message` and `err.data.code`) | Meaning |
+|------------------------------------------------------|---------|
+| `ADMIN_AUTH_REQUIRED` | `role: 'admin'` asked, but the server needs a token and none was sent |
+| `ADMIN_AUTH_INVALID` | Wrong token |
+| `ADMIN_AUTH_THROTTLED` | 10 wrong tokens from this IP in the last minute: wait and retry |
+| `TOO_MANY_CONNECTIONS` | `MAX_CONNECTIONS_PER_IP` reached for this IP |
+
+Socket.IO does not retry by itself after these errors.
+
+- **Rate limit.** Per socket: admin events from an admin up to `ADMIN_EVENT_RATE` per second (default 500, bursts of 1000), every other event up to `CLIENT_EVENT_RATE` per second (default 50, bursts of 100). The excess is dropped with a `WARN`.
+
+## Socket.IO events
 
 ### Overview
 
 | Event | Direction | Payload | Answer |
 |-------|-----------|---------|--------|
-| [`registerClient`](#registerclient) | client -> server | `{ suggestedId, nickname }` | `videoCommand` (`updateState`), maybe `nicknameUpdated`; `clientListUpdate` to all |
-| [`clientStatusUpdate`](#clientstatusupdate) | client -> server | `clientId, statusUpdate` | `clientListUpdate` to all |
-| [`adminCommand`](#admincommand) | admin / bridge -> server | `{ targetClientId, command, videoId?, opacity? }` | `videoCommand` to targets; `clientListUpdate` to all |
+| [`registerClient`](#registerclient) | client -> server | `{ suggestedId, nickname }` | `videoCommand` (`updateState`), maybe `nicknameUpdated`; `clientListUpdate` to the admins |
+| [`clientStatusUpdate`](#clientstatusupdate) | client -> server | `clientId, statusUpdate` | `clientListUpdate` to the admins |
+| [`adminCommand`](#admincommand) | admin / bridge -> server | `{ targetClientId, command, videoId?, opacity? }` | `videoCommand` to targets; `clientListUpdate` to the admins |
 | [`requestAdminStateSync`](#requestadminstatesync) | admin / bridge -> server | none | `clientListUpdate` to the sender |
 | [`requestVideoList`](#requestvideolist) | any -> server | none | `videoListUpdate` to the sender |
 | [`videoCommand`](#videocommand) | server -> client | `VideoCommandPayload` | client answers with `clientStatusUpdate` |
 | [`nicknameUpdated`](#nicknameupdated) | server -> client | `string` | none |
-| [`clientListUpdate`](#clientlistupdate) | server -> all / sender | `ClientState[]` | none |
+| [`clientListUpdate`](#clientlistupdate) | server -> admins / sender | `ClientState[]` | none |
 | [`videoListUpdate`](#videolistupdate) | server -> sender | `VideoInfo[]` | none |
 
 ### `registerClient`
@@ -33,8 +60,8 @@ All parties connect to the default namespace of `https://<server>:<PORT>` (defau
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `suggestedId` | `string \| null` | Id saved in `localStorage`; `null` on first start. Must match `^[A-Za-z0-9_-]{1,64}$`, otherwise treated as `null`. |
-| `nickname` | `string` | Required, not blank. |
+| `suggestedId` | `string \| null` | Id saved in `localStorage`; `null` on first start. Must be an id generated by the server (`^client-[A-Za-z0-9_-]{1,56}$`), otherwise treated as `null`. |
+| `nickname` | `string` | Required, not blank. Control characters are removed and it is cut to 64 characters. |
 
 ```js
 socket.emit('registerClient', { suggestedId: 'client-k3j9x0a1b', nickname: 'Schermo 1' });
@@ -42,10 +69,11 @@ socket.emit('registerClient', { suggestedId: 'client-k3j9x0a1b', nickname: 'Sche
 
 Server behaviour:
 
-1. If `suggestedId` is `null`/invalid, or already bound to a **connected** client, a new id `client-xxxxxxxxx` is generated.
+0. A socket can register **one** client: further `registerClient` events on the same socket are ignored.
+1. If `suggestedId` is `null`/invalid, or already bound to a **connected** client, a new random id `client-xxxxxxxxxxxx` is generated.
 2. If `nickname` is used by a connected client, a random suffix is added (`Schermo 1-482`) and `nicknameUpdated` is sent.
-3. The record is created (first video alphabetically, `paused`, opacity `1`) or re-attached.
-4. `clientListUpdate` is broadcast and `videoCommand` with `command: 'updateState'` is sent to the screen.
+3. The record is created (first video alphabetically, `paused`, opacity `1`) or re-attached. If the registry is full (`MAX_CLIENTS`) the oldest disconnected record is dropped; if every record is connected the registration is refused and the server closes that connection (`WARN` in the log).
+4. `clientListUpdate` is sent to the admins and `videoCommand` with `command: 'updateState'` is sent to the screen.
 
 ### `clientStatusUpdate`
 
@@ -54,18 +82,19 @@ Server behaviour:
 | Argument | Type | Notes |
 |----------|------|-------|
 | `clientId` | `string` | Must be the id bound to **this socket**, otherwise the update is ignored. |
-| `statusUpdate` | `object` | Only the fields below are kept; anything else (e.g. `socketId`) or a wrong type is dropped. |
+| `statusUpdate` | `object` | Only the fields below are kept; anything else (e.g. `socketId`, `status`), a wrong type or an unknown value is dropped. |
 
 | Field | Type |
 |-------|------|
-| `status` | `string \| null` |
-| `clientVideoStatus` | `string \| null` (`playing`, `paused`, `ended`, `unknown`) |
-| `currentVideoId`, `currentVideoFilename` | `string \| null` |
+| `clientVideoStatus` | `playing`, `paused`, `ended` or `unknown` |
+| `currentVideoId`, `currentVideoFilename` | `string` (max 255 characters) `\| null` |
 | `opacity` | `number` 0..1 |
-| `videoDownloadStatus` | `string \| null` (`pending`, `complete`, `error`, `not_supported`) |
-| `downloadProgress` | `{ cachedCount: number, totalCount: number }` |
-| `nickname` | non-empty `string` |
-| `error` | `string \| null` |
+| `videoDownloadStatus` | `pending`, `complete`, `error` or `not_supported` |
+| `downloadProgress` | `{ cachedCount: number, totalCount: number }` (other keys are discarded) |
+| `nickname` | non-empty `string`, cleaned like in `registerClient`; ignored if another connected screen uses it |
+| `error` | `string` (cut to 500 characters) `\| null` |
+
+The connection status (`status`) is set by the server only; a `status` sent by the client is ignored.
 
 ```js
 socket.emit('clientStatusUpdate', 'client-k3j9x0a1b', { clientVideoStatus: 'playing' });
@@ -73,11 +102,11 @@ socket.emit('clientStatusUpdate', 'client-k3j9x0a1b', { clientVideoStatus: 'play
 
 ### `adminCommand`
 
-**Admin or OSC bridge -> server.**
+**Admin or OSC bridge -> server.** Admin sockets only (see [Connection and authentication](#connection-and-authentication)).
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `targetClientId` | `string` | A `clientId`, a nickname (first match), or `'all'`. Required. |
+| `targetClientId` | `string` | A `clientId`, a nickname (first match), or `'all'`. Required, max 128 characters. |
 | `command` | `string` | `play`, `pause`, `changeVideo`, `changeVideoAndPlay`, `setOpacity`. |
 | `videoId` | `string \| null` | Video id or file name, for `changeVideo*`. Looked up in the real video list: unknown ids (or paths such as `../x`) leave the video unchanged. |
 | `opacity` | `number \| null` | Required for `setOpacity`, between 0 and 1. |
@@ -95,11 +124,11 @@ socket.emit('adminCommand', { targetClientId: 'all', command: 'changeVideoAndPla
 socket.emit('adminCommand', { targetClientId: 'Schermo 1', command: 'setOpacity', opacity: 0.5 });
 ```
 
-Every connected target receives a `videoCommand`; then `clientListUpdate` is broadcast.
+Every connected target receives a `videoCommand`; then `clientListUpdate` is sent to the admins.
 
 ### `requestAdminStateSync`
 
-**Admin or bridge -> server**, no payload. The server answers only to the sender with `clientListUpdate`. The admin sends it when its tab becomes visible again; the bridge on connect.
+**Admin or bridge -> server**, no payload, admin sockets only. The server answers only to the sender with `clientListUpdate`. The admin sends it when its tab becomes visible again; the bridge on connect.
 
 ### `requestVideoList`
 
@@ -140,7 +169,7 @@ How the client applies it:
 
 ### `clientListUpdate`
 
-**Server -> everyone** (or only the sender after `requestAdminStateSync`). Payload: `ClientState[]`, every client seen since the server started. Sent after each registration, status report, admin command and disconnection.
+**Server -> admin sockets** (or only the sender after `requestAdminStateSync`). Without `ADMIN_TOKEN` every socket is an admin, so everyone receives it. Payload: `ClientState[]`, every client seen since the server started (up to `MAX_CLIENTS`). Sent after each registration, status report, admin command and disconnection.
 
 ### `videoListUpdate`
 
@@ -148,7 +177,7 @@ How the client applies it:
 
 ## REST endpoints
 
-Base URL: `https://<server>:<PORT>`. No authentication. CORS allows any origin.
+Base URL: `https://<server>:<PORT>`. CORS headers are sent only to [allowed origins](#connection-and-authentication). `GET /api/clients` requires the admin token when `ADMIN_TOKEN` is set; everything else is public (screens need it).
 
 ### `GET /api/videos`
 
@@ -179,14 +208,18 @@ All clients seen since the server started, connected or not (same data as `clien
 
 ```bash
 curl -k https://localhost:3000/api/clients
+# with ADMIN_TOKEN set on the server:
+curl -k -H "Authorization: Bearer $ADMIN_TOKEN" https://localhost:3000/api/clients
 ```
+
+With `ADMIN_TOKEN` set: `401` (`{ "error": "Admin token required" }`) without a valid token, `429` after 10 wrong tokens from the same IP in a minute.
 
 `200 OK`
 
 ```json
 [
   {
-    "clientId": "client-k3j9x0a1b",
+    "clientId": "client-Zk3J9x0a1b_Q",
     "socketId": "aG5oi9tG_7vhZ-quAAAB",
     "nickname": "Schermo 1",
     "status": "Connesso",
@@ -209,9 +242,13 @@ curl -k https://localhost:3000/api/clients
 | `GET /client/*` | Client build; unknown paths return `index.html` |
 | anything else | `404 Not Found` |
 
+Every response carries `Content-Security-Policy`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Malformed requests get a plain `400 Bad Request` (no stack trace).
+
 ## OSC
 
 The bridge (`npm run start:bridge`) listens for OSC over **UDP** on `OSC_LISTEN_HOST:OSC_LISTEN_PORT` (default `0.0.0.0:9000`, so it is reachable from other machines on the network) and forwards commands to the server as `adminCommand`.
+
+OSC has no authentication. The bridge can restrict the **sender addresses** with `OSC_ALLOWED_SOURCES` (messages from other IPs are ignored and logged) and the listening interface with `OSC_LISTEN_HOST` (`127.0.0.1` when the VJ software runs on the same machine). The bridge itself authenticates to the server with `ADMIN_TOKEN` and verifies the server certificate: see [CONFIGURATION.md](CONFIGURATION.md#osc-bridge).
 
 ### Targeting
 

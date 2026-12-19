@@ -45,7 +45,8 @@ docker logs -f rvh
 Notes:
 
 - Inside Docker the server can't see the host's LAN address, so the "rete locale" URL in the log shows the container IP: use the host's IP. You can set `-e PUBLIC_HOST=192.168.1.50` to print the right one.
-- The image uses Node 18, so `.env` files are not loaded automatically: use `-e` or `--env-file .env`.
+- The image uses Node 18, so `.env` files are not loaded automatically: use `-e` or `--env-file .env` (for example `-e ADMIN_TOKEN=...`, read by both the server and the bridge).
+- With Docker Desktop (Windows/macOS) and with some port-publishing setups the server sees **one source address for every device**. The per-IP limits then apply to everybody together: set `-e MAX_CONNECTIONS_PER_IP=0` (or a number above your screens), see [CONFIGURATION.md](CONFIGURATION.md#security). On Linux with the default bridge network the real addresses are normally preserved.
 - If one of the two processes dies the container keeps running with the other one (known limit, [backlog](BACKLOG.md)). Check `docker logs`.
 - On Windows, `start.sh` must have LF line endings; `.gitattributes` takes care of it for fresh clones.
 
@@ -77,6 +78,18 @@ Never commit keys or certificates: `cert/`, `*.key`, `*.pem`, `*.crt` are git-ig
 - Open the firewall on the server for **TCP 3000** (and **UDP 9000** if OSC comes from another machine). On Windows, allow Node.js on *private* networks.
 - Rough bandwidth: every screen streams its video from the server. A 10 Mbit/s video on 20 screens is about 200 Mbit/s at each start/loop (the browser cache helps after the first play).
 
+### On a shared network
+
+When the network is not yours alone (venue Wi-Fi, guests on the same access point), every other device can reach the server. Before the show:
+
+1. **Set `ADMIN_TOKEN`** (see [CONFIGURATION.md](CONFIGURATION.md#security)) for the server and the bridge. `/admin` then asks for the token once per browser ("Esci" forgets it); screens are not affected.
+2. **Restrict OSC.** If Resolume/TouchDesigner run on the server machine set `OSC_LISTEN_HOST=127.0.0.1`; otherwise set `OSC_ALLOWED_SOURCES=<ip of the VJ machine>` and, if you can, close UDP 9000 in the firewall to everyone else. OSC is not covered by the token.
+3. **Use a certificate the devices trust** (mkcert, [below](#https-and-certificates)) if you can. With the self-signed one, every device is trained to click through a warning, and nobody can tell the real server from someone impersonating it on the same Wi-Fi. At least accept the warning on each device **before** the venue fills up, and treat a warning that reappears during the show (without a server restart) as a red flag.
+4. Type the admin token only on `https://<server-ip>:3000/admin` reached directly, never on a page you were sent to.
+5. Keep the videos non-confidential: `/videos/*` and `/api/videos` are readable by anyone on the network, by design.
+
+What remains possible for someone on the same network even with all of the above: registering fake screens (they appear in the admin, up to `MAX_CLIENTS`; one could take the nickname of a screen that is offline at that moment, so prefer targeting by id over OSC), opening many connections, and downloading the videos. A dedicated network is still the best protection.
+
 ### Before the show
 
 1. Copy the videos to the server (`server/static/videos` or your `VIDEOS_DIR`), H.264 MP4 recommended.
@@ -91,7 +104,7 @@ Never commit keys or certificates: `cert/`, `*.key`, `*.pem`, `*.crt` are git-ig
 
 - Screens that reload or reconnect get their video and opacity back, but may come back **paused** even if they were playing ([CR-14](CODE_REVIEW.md#cr-14)): send *Play* again for that screen.
 - Keep the admin open in one tab only: several admins work, but each one sends its own commands.
-- Watch the server log for `WARN` lines (rejected commands, unknown videos or targets).
+- Watch the server log for `WARN` lines (rejected commands, unknown videos or targets, refused origins, wrong admin tokens, dropped events).
 - Do **not** restart the server unless necessary: the screen assignments are in memory and would be lost (screens reconnect on their own, starting from the first video).
 
 ### Known limits

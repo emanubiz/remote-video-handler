@@ -24,6 +24,7 @@ Requirements: Node.js 18+ (`.env` files need 20.12+), npm.
 | `npm run dev:server` | Server with nodemon |
 | `npm run start:bridge` | OSC bridge only |
 | `npm run osc:test` | Sends test OSC messages to the bridge |
+| `npm test` | Security regression tests (starts throwaway servers on free ports, about 20 s) |
 | `npm run build:all` | Cleans `server/static/{client-webapp,admin-frontend}`, builds both apps and copies them there |
 | `npm run client:build` / `admin:build` | Builds one app and copies it |
 | `npm run dev:client` / `dev:admin` | CRA dev servers (see below) |
@@ -40,7 +41,7 @@ The CRA dev servers default to port 3000, which the HTTPS server already uses: s
   $env:PORT=3002; npm run dev:admin
   ```
 
-  The dev admin talks to `https://localhost:3000` (`REACT_APP_SERVER_URL` to change it). Open `https://localhost:3000` once in the same browser to accept the certificate, otherwise the connection fails silently.
+  The dev admin talks to `https://localhost:3000` (`REACT_APP_SERVER_URL` to change it). Open `https://localhost:3000` once in the same browser to accept the certificate, otherwise the connection fails silently. Pages on `localhost` are always allowed by the server; if you open the dev admin from another machine, add its origin to `ALLOWED_ORIGINS`.
 - **Client with hot reload:** not supported. The client connects to its own origin (`window.location.origin`), which in dev is the CRA server, not the Socket.IO server. Use the build.
 
 ## Folder structure
@@ -58,6 +59,7 @@ remote-video-handler/
 │   │   ├── app.js            # Express routes and static files
 │   │   ├── config.js         # environment configuration
 │   │   ├── protocol.js       # shared types (JSDoc) + payload validation
+│   │   ├── security.js       # admin token, origin policy, headers, rate limiter
 │   │   ├── api/              # REST routes (videos, clients)
 │   │   ├── sockets/          # Socket.IO setup and handlers
 │   │   ├── services/         # clients registry, video discovery
@@ -65,6 +67,8 @@ remote-video-handler/
 │   │   └── bridge/           # OSC bridge (separate process)
 │   ├── scripts/
 │   │   └── osc-sender.js     # OSC test sender (npm run osc:test)
+│   ├── test/
+│   │   └── security.test.js  # security regression tests (npm test)
 │   └── static/
 │       ├── videos/           # your videos (git-ignored, folder kept with .gitkeep)
 │       ├── client-webapp/    # client build (generated)
@@ -80,7 +84,8 @@ remote-video-handler/
 - **Language:** code, comments, JSDoc and documentation in English. UI texts and log messages are in Italian (as the existing UI); connection statuses `Connesso` / `Disconnesso` are part of the protocol.
 - **Server modules:** CommonJS (`require`), one responsibility per file; configuration only through `config.js` (no `process.env` elsewhere, no hardcoded ports or paths).
 - **Logging:** server and bridge use `createLogger('SCOPE')` from `utils/logger.js`, never `console.*`. Levels: `debug` for per-event noise, `info` for normal events, `warn` for rejected input, `error` for failures.
-- **Input:** every Socket.IO payload goes through a validator in `protocol.js`; handlers are wrapped with `safe()` so an exception can't crash the process.
+- **Input:** every Socket.IO payload goes through a validator in `protocol.js`; handlers are wrapped with `safe()` so an exception can't crash the process. Never use a value from the network as a key of a plain object (use a `Map`): `__proto__` is a valid string. Give every accepted string a maximum length.
+- **Authorisation:** events that control screens or expose the client list go in `ADMIN_EVENTS` (`sockets/client.socket.js`); REST routes that expose them use `requireAdmin` (`security.js`).
 - **JSDoc:** every module, exported function, route, socket handler and React component has a JSDoc block; shared types live in `protocol.js` (`@typedef`).
 - **Frontends:** function components and hooks; values read inside socket listeners are mirrored in refs.
 - **Line endings:** `.gitattributes` keeps `*.sh` and `Dockerfile` with LF (needed inside Linux containers).
@@ -118,9 +123,17 @@ Example: a `seek` command that moves every screen to a given second.
    - add the control (button, input) and call `sendCommand(targetClientId, 'seek', null, null)`, extending `sendCommand` to include the new field in the emitted payload.
 6. **OSC (optional)** (`server/src/bridge/osc-bridge.js`)
    - add a `case '/command/seek':` that fills `commandPayload`.
+
+   A new event that only admins may send must also be added to `ADMIN_EVENTS` in `sockets/client.socket.js`.
 7. **Docs:** update [PROTOCOL.md](PROTOCOL.md) (adminCommand table, videoCommand table, OSC table).
 8. **Check:** `npm run build:all`, `npm run server`, then send the command from the admin and from OSC and watch the client and the server log (`LOG_LEVEL=debug`).
 
 ## Testing
 
-There are no automated tests yet (the CRA example tests were removed: they tested the CRA template, not this app). A test harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference.
+```bash
+npm test
+```
+
+runs [`server/test/security.test.js`](../server/test/security.test.js) with the built-in Node test runner (no extra dependency). Each suite starts the real server (and the OSC bridge) as child processes on free ports with a temporary certificate and videos folder, then behaves like a device on the network: there is one test per finding of the [security review](CODE_REVIEW.md#security-review), plus one that checks the zero-configuration behaviour is unchanged. When you fix a security bug, add its test there.
+
+There are no functional or UI tests yet (the CRA example tests were removed: they tested the CRA template, not this app). A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for everything else.

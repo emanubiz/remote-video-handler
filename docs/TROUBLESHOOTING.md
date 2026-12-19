@@ -6,6 +6,7 @@ Start the server with `LOG_LEVEL=debug` to see every connection, sync request an
 - [Autoplay blocked / video doesn't start](#autoplay-blocked--video-doesnt-start)
 - [Screens don't register or don't appear in the admin](#screens-dont-register-or-dont-appear-in-the-admin)
 - [OSC commands don't arrive](#osc-commands-dont-arrive)
+- [Admin token and security limits](#admin-token-and-security-limits)
 - [Other problems](#other-problems)
 
 ## Certificate warning on phones and tablets
@@ -69,6 +70,28 @@ To reset a screen's identity: clear the site data for the server's address in th
 6. **Arguments:** `changeVideo*` needs the **file name** as a string (`intro.mp4`, as in `/api/videos`); `setOpacity` needs a number between 0 and 1. Invalid values are rejected by the server: look for `adminCommand ignorato` or `Video "..." non trovato` in the **server** log.
 7. **Target:** commands go to the target set with `/command/setTarget` (default `all`). A wrong target logs `Target "..." non trovato` in the server log. Use `/command/getTargets` to list the ids.
 8. **Resolume:** enable OSC output in *Preferences > OSC*, pointing to the server IP and port 9000. The built-in trigger `/composition/layers/1/clips/1/connect` loads `video2.mp4`: that file must exist.
+
+## Admin token and security limits
+
+These apply only if you configured the options in [CONFIGURATION.md](CONFIGURATION.md#security) (or hit a default limit).
+
+| Symptom | Cause / fix |
+|---------|-------------|
+| `/admin` shows "Questo server richiede il token admin" | The server has `ADMIN_TOKEN` set: type it. It is stored in that browser until you press "Esci". |
+| "Token admin errato" with the right token | Check for spaces or quotes in `.env`; the value is used as written. Restart the server after changing it. |
+| "Troppi tentativi falliti" | 10 wrong tokens from that IP: wait a minute. |
+| Admin buttons do nothing; server log: `"adminCommand" rifiutato: il socket ... non è autenticato come admin` | An old admin page (cached build) or your own controller connects without the token: reload the page, or send `auth: { role: 'admin', token }` ([PROTOCOL.md](PROTOCOL.md#connection-and-authentication)). |
+| Bridge log: `Il server ha rifiutato il bridge (ADMIN_AUTH_...)` | The bridge has no `ADMIN_TOKEN` or a different one: give it the same value as the server and restart it. |
+| Bridge log: `...il suo certificato non corrisponde a quello atteso dal bridge` (and the server is running) | The bridge pins the certificate in `TLS_CERT_PATH` / `BRIDGE_CA_PATH`, and the server presents another one (e.g. server and bridge started with different `CERT_DIR`). Point the bridge to the server's current `server.crt`. |
+| Bridge exits with `BRIDGE_SERVER_URL ... è su un'altra macchina e il suo certificato non può essere verificato: ADMIN_TOKEN non viene inviato` | The bridge runs on a different machine from the server and has a token to send: copy the server's `server.crt` to the bridge machine and set `BRIDGE_CA_PATH` to it. |
+| Bridge exits with `BRIDGE_CA_PATH non utilizzabile` | The file doesn't exist or isn't a PEM certificate. |
+| Server log: `Troppi comandi admin dal socket ...` | More than `ADMIN_EVENT_RATE` (500/s) admin commands from one socket, usually a very dense OSC stream: raise the limit or thin out the stream. |
+| A screen shows "Disconnesso" right after connecting; server log: `registro client pieno` | `MAX_CLIENTS` screens are connected: raise it. |
+| Bridge log: `OSC ignorato: sorgente ... non presente in OSC_ALLOWED_SOURCES` | Add that IP to `OSC_ALLOWED_SOURCES` (the address the packets really come from; `127.0.0.1` for software on the same machine). |
+| Server log: `Connessione rifiutata: origine non consentita "..."` | A web page served from elsewhere tried to connect. If it is yours (e.g. a dev server on another machine), add its origin to `ALLOWED_ORIGINS`. |
+| Server log: `troppe connessioni da <ip>` | More than `MAX_CONNECTIONS_PER_IP` (50) sockets from one address: raise it if many screens really share that IP. |
+| Server log: `Troppi eventi dal socket ...` | A screen sends more than `CLIENT_EVENT_RATE` events per second: a misbehaving page, or raise the limit. |
+| A screen's nickname is cut | Nicknames are limited to 64 characters. |
 
 ## Other problems
 

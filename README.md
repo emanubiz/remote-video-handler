@@ -15,6 +15,7 @@ Designed for digital signage, multi-screen installations, video walls and live s
 - **Stable screen identity**: a screen that reloads gets its id, nickname and video back (as long as the server keeps running: state is in memory)
 - **Automatic video discovery**: drop `.mp4`, `.webm`, `.ogg` or `.mov` files in a folder
 - **HTTPS built in**: a self-signed certificate is generated on first start
+- **Optional admin token** and OSC source allow-list for shared networks (off by default)
 - **Docker image** with server and bridge
 
 > **Current limits:** commands reach every screen within network latency, but there is **no time synchronisation** between screens, so videos may drift apart over time. Offline caching of the videos (service worker) is disabled. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#current-limits) and the [roadmap](docs/ROADMAP.md).
@@ -85,6 +86,7 @@ npm run start:bridge  # OSC bridge, in a second terminal
 npm run dev:server    # server with auto-restart (nodemon)
 npm run build:all     # rebuild the frontends after changing them
 npm run osc:test      # send test OSC messages to the bridge
+npm test              # security regression tests
 ```
 
 The React dev servers (`npm run dev:client`, `npm run dev:admin`) need some extra setup: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#frontend-development).
@@ -96,7 +98,7 @@ The React dev servers (`npm run dev:client`, `npm run dev:admin`) need some extr
 | Client (screens) | `https://<server-ip>:3000/client` |
 | Admin dashboard | `https://<server-ip>:3000/admin` |
 | Video list (REST) | `https://<server-ip>:3000/api/videos` |
-| Client list (REST) | `https://<server-ip>:3000/api/clients` |
+| Client list (REST) | `https://<server-ip>:3000/api/clients` (needs the admin token when one is set) |
 | OSC bridge | `udp://<server-ip>:9000` |
 
 On startup the server prints the LAN addresses to use. The certificate is self-signed, so each device must accept the browser warning once ([how](docs/TROUBLESHOOTING.md#certificate-warning-on-phones-and-tablets)).
@@ -104,6 +106,18 @@ On startup the server prints the LAN addresses to use. The certificate is self-s
 ## Configuration
 
 Everything works with the defaults. Port, paths, certificates, OSC settings and log level can be changed with environment variables or a `.env` file. Start from [`.env.example`](.env.example); the full reference is [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+### Security
+
+By default there is **no authentication**: any device that can reach the server can open `/admin` and control the screens. That is fine on a network dedicated to the show. On a shared network (for example a venue Wi-Fi) set an admin token and restrict OSC:
+
+```bash
+# .env
+ADMIN_TOKEN=<at least 16 random characters>
+OSC_ALLOWED_SOURCES=192.168.1.20      # or OSC_LISTEN_HOST=127.0.0.1
+```
+
+The dashboard then asks for the token; screens keep working without it. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md#security) and the [shared network checklist](docs/DEPLOYMENT.md#on-a-shared-network).
 
 ## Docker
 
@@ -127,7 +141,7 @@ Details are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Local setup, folder structure, how to add videos and commands |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker, HTTPS and certificates, running a show on a LAN |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Certificates, autoplay, registration, OSC |
-| [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) | Known issues: what was fixed, what is left |
+| [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) | Code review and security review: what was fixed, what is left |
 | [docs/BACKLOG.md](docs/BACKLOG.md) / [docs/ROADMAP.md](docs/ROADMAP.md) | Ideas for the evolution of the project, grouped in sprints |
 
 ## Tech stack

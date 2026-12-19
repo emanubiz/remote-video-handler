@@ -345,10 +345,11 @@ Ideas found during the code review, not in the original list.
 <a id="x1"></a>
 ### X1 - Security on shared networks (extra)
 
-- **Description:** admin token (Socket.IO `auth` + REST header), admin-only namespace or room, OSC source IP allow-list, CORS restricted to the server origin, nickname length/uniqueness rules, bridge pinning the server certificate.
-- **Motivation:** today anyone on the network can control every screen ([CR-25](CODE_REVIEW.md), CR-37, CR-43).
-- **Dependencies:** A3.
-- **Done when:** without the token, `adminCommand` is rejected and `/admin` asks for it; OSC from a non-allowed IP is ignored and logged; tests cover each rule.
+- **Status:** the first part is **done** in the [security review](CODE_REVIEW.md#security-review): optional admin token (Socket.IO `auth` + REST header), admin room, OSC source IP allow-list, origin policy instead of CORS `*`, nickname length/uniqueness rules, bridge pinning the server certificate, tests for each rule (`npm test`).
+- **Description (what is left):** identity for the screens: a per-client secret issued at registration and required to reuse an id (closes SEC-R1 and makes the takeover in [CR-10](CODE_REVIEW.md#cr-10) safe); an optional "screen join code" so that only invited devices can register and fetch videos (SEC-R2); the certificate generated with the LAN addresses as subject alternative names and its fingerprint shown in the log/admin, to make a trusted install or a manual check practical (SEC-R3); authenticated OSC alternative for hostile networks, e.g. the VJ machine connecting over Socket.IO or a tunnel (SEC-R4); run the container as a non-root user (SEC-R6).
+- **Motivation:** with the token the screens can no longer be driven by strangers, but on a shared network strangers can still pose as screens, fetch the videos and forge OSC source addresses.
+- **Dependencies:** G1 for the per-client secret (same reconnection code).
+- **Done when:** a socket that doesn't hold a screen's secret can't take over its id (test); with a join code set, registration and `/videos` are refused without it (test); the container runs as `node`.
 - **Size:** M
 
 <a id="x2"></a>

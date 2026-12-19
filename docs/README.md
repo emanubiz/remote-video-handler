@@ -6,9 +6,9 @@ Documentation for **Remote Video Handler**. Start from the [main README](../READ
 
 | Document | Read it when you want to... |
 |----------|-----------------------------|
-| [CONFIGURATION.md](CONFIGURATION.md) | change ports, paths, certificates, OSC settings or log level |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | run it with Docker, set up HTTPS, prepare a show on a local network |
-| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | fix certificate warnings, blocked autoplay, screens that don't register, OSC that doesn't arrive |
+| [CONFIGURATION.md](CONFIGURATION.md) | change ports, paths, certificates, OSC settings or log level, or turn on the admin token and the other protections for shared networks |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | run it with Docker, set up HTTPS, prepare a show on a local (or shared) network |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | fix certificate warnings, blocked autoplay, screens that don't register, OSC that doesn't arrive, admin token problems |
 
 ## Understanding and changing it
 
@@ -17,7 +17,7 @@ Documentation for **Remote Video Handler**. Start from the [main README](../READ
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, responsibilities, main flows (with diagrams), state kept by the server, current limits |
 | [PROTOCOL.md](PROTOCOL.md) | Every Socket.IO event, REST endpoint and OSC command, with payloads and examples |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Local setup, folder structure, conventions, adding videos, adding a new command end to end |
-| [CODE_REVIEW.md](CODE_REVIEW.md) | Code review findings: what was fixed, what is still open, by priority |
+| [CODE_REVIEW.md](CODE_REVIEW.md) | Code review and security review findings: what was fixed, what is still open, by priority |
 
 ## Where it's going
 
