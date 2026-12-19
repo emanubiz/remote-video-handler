@@ -190,8 +190,9 @@ if (!initialAgent) {
 }
 
 const socket = io(config.bridgeServerUrl, {
-    reconnectionAttempts: 5,
+    reconnectionAttempts: Infinity,
     reconnectionDelay: 3000,
+    reconnectionDelayMax: 15000,
     agent: initialAgent,
     // Admin role; the token is needed only when the server has ADMIN_TOKEN set.
     auth: { role: 'admin', ...(config.adminToken ? { token: config.adminToken } : {}) },
@@ -218,12 +219,8 @@ socket.on('connect_error', (err) => {
         log.error(`Il server ha rifiutato il bridge (${code}): controllare che ADMIN_TOKEN sia lo stesso del server, poi riavviare il bridge.`);
         return;
     }
-    log.error(`Errore di connessione a Socket.IO: ${err.message}. Nuovo tentativo tra 3 secondi...`
+    log.error(`Errore di connessione a Socket.IO: ${err.message}. Nuovo tentativo in corso...`
         + (lastTlsMode === 'insecure' ? '' : ' (Se il server è attivo, il suo certificato non corrisponde a quello atteso dal bridge.)'));
-});
-
-socket.io.on('reconnect_failed', () => {
-    log.error('Riconnessione al server fallita dopo 5 tentativi: riavviare il bridge.');
 });
 
 /**
@@ -337,6 +334,10 @@ oscServer.on('message', (msg, rinfo) => {
     } else {
         switch (address) {
             case '/command/getVideos':
+                if (!socket.connected) {
+                    log.warn('OSC /command/getVideos ignorato: bridge non connesso al server.');
+                    return;
+                }
                 socket.emit('requestVideoList');
                 return;
 
@@ -378,6 +379,13 @@ oscServer.on('message', (msg, rinfo) => {
                 log.warn(`Indirizzo OSC non riconosciuto: ${address}`);
                 return;
         }
+    }
+
+    // Never let Socket.IO buffer cues while offline: replaying stale OSC
+    // commands after a network drop would disrupt a live show.
+    if (!socket.connected) {
+        log.warn(`OSC ignorato (bridge disconnesso): ${commandPayload.command} -> ${commandPayload.targetClientId}`);
+        return;
     }
 
     log.info(`Invio adminCommand: ${commandPayload.command} -> ${commandPayload.targetClientId}`

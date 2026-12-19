@@ -49,7 +49,7 @@ Socket.IO does not retry by itself after these errors.
 | [`adminCommand`](#admincommand) | admin / bridge -> server | `{ targetClientId, command, videoId?, opacity? }` | `videoCommand` to targets; `clientListUpdate` to the admins |
 | [`requestAdminStateSync`](#requestadminstatesync) | admin / bridge -> server | none | `clientListUpdate` to the sender |
 | [`requestVideoList`](#requestvideolist) | any -> server | none | `videoListUpdate` to the sender |
-| [`videoCommand`](#videocommand) | server -> client | `VideoCommandPayload` | client answers with `clientStatusUpdate` |
+| [`videoCommand`](#videocommand) | server -> client | `VideoCommandPayload` | client reports what changed with `clientStatusUpdate` |
 | [`nicknameUpdated`](#nicknameupdated) | server -> client | `string` | none |
 | [`clientListUpdate`](#clientlistupdate) | server -> admins / sender | `ClientState[]` | none |
 | [`videoListUpdate`](#videolistupdate) | server -> sender | `VideoInfo[]` | none |
@@ -100,15 +100,27 @@ The connection status (`status`) is set by the server only; a `status` sent by t
 socket.emit('clientStatusUpdate', 'client-k3j9x0a1b', { clientVideoStatus: 'playing' });
 ```
 
+The update is **partial**: fields that are not sent keep their value. The bundled client never sends its full state, only what changed:
+
+| When | Fields sent |
+|------|-------------|
+| after `updateState`, and when `GET /api/videos` completes | `videoDownloadStatus`, `downloadProgress` (`videoDownloadStatus: 'error'` and `error` if the list could not be read) |
+| a command changed the video | `currentVideoId`, `currentVideoFilename` (plus `clientVideoStatus: 'paused'` for `changeVideo`) |
+| `setOpacity` applied | `opacity` |
+| the `<video>` fired `playing` / `pause` / `ended` | `clientVideoStatus` (not sent while the tab is hidden) |
+| `play()` refused by the browser, or the file failed to load | `clientVideoStatus` (`paused` / `unknown`) and `error` |
+
+`playing` is therefore reported only when playback really started. `not_supported` is still accepted for `videoDownloadStatus`, but the bundled client no longer sends it.
+
 ### `adminCommand`
 
 **Admin or OSC bridge -> server.** Admin sockets only (see [Connection and authentication](#connection-and-authentication)).
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `targetClientId` | `string` | A `clientId`, a nickname (first match), or `'all'`. Required, max 128 characters. |
+| `targetClientId` | `string` | A `clientId`, a nickname, or `'all'`. Required, max 128 characters. A nickname resolves to the **connected** screen with that name; only if none is connected, to the first disconnected record with it. |
 | `command` | `string` | `play`, `pause`, `changeVideo`, `changeVideoAndPlay`, `setOpacity`. |
-| `videoId` | `string \| null` | Video id or file name, for `changeVideo*`. Looked up in the real video list: unknown ids (or paths such as `../x`) leave the video unchanged. |
+| `videoId` | `string \| null` | Video id or file name, for `changeVideo*`. Looked up in the real video list: with an unknown id (or a path such as `../x`) the **whole command is ignored** with a `WARN`: no state changes and no `videoCommand` is sent. |
 | `opacity` | `number \| null` | Required for `setOpacity`, between 0 and 1. |
 
 | Command | Effect on the target state | Applies to disconnected clients |
@@ -157,11 +169,13 @@ How the client applies it:
 
 | Command | Client behaviour |
 |---------|------------------|
-| `updateState` | Stores id/nickname, loads the video, applies opacity, calls play/pause on the current element |
-| `changeVideo` | Loads the new video; no autoplay |
-| `changeVideoAndPlay` | Loads the new video and plays it on `loadeddata` (or just sets autoplay if it's the same video) |
-| `play` / `pause` | `video.play()` / `video.pause()` |
+| `updateState` | Stores id/nickname, loads the video if it is not the one already loaded, applies opacity. Expected status `playing`: plays at once if that video is loaded, otherwise on `loadeddata`; `paused`: pauses. Then reports its catalog status |
+| `changeVideo` | Loads the new video; no autoplay. If it is the video already loaded, pauses it |
+| `changeVideoAndPlay` | Loads the new video and plays it on `loadeddata`. If it is the video already loaded, plays it |
+| `play` / `pause` | `video.play()` / `video.pause()`. A `play` that arrives while the video is still loading starts it on `loadeddata`; a `pause` cancels a pending autoplay |
 | `setOpacity` | Sets the page opacity (only if 0..1 and different) |
+
+If the browser refuses `play()` (autoplay policy) or the file can't be loaded, the screen shows the error in its overlay and reports it (see [`clientStatusUpdate`](#clientstatusupdate)).
 
 ### `nicknameUpdated`
 
@@ -271,6 +285,8 @@ The bridge keeps a **current target**, `all` at startup. Every action command go
 | `/command/changeVideo` | `videoId` (string, e.g. `video1.mp4`) | `changeVideo` (video loaded, paused) |
 | `/command/changeVideoAndPlay` | `videoId` (string) | `changeVideoAndPlay` |
 | `/command/setOpacity` | `opacity` (float 0.0-1.0) | `setOpacity` |
+
+While the bridge is **not connected** to the server, action commands, clip triggers and `/command/getVideos` are dropped with a `WARN` in the bridge log (`OSC ignorato (bridge disconnesso)`): they are not queued, so nothing is replayed when the connection comes back. `/command/setTarget` and `/command/getTargets` work offline. The bridge retries the connection forever (3 s apart at first, up to 15 s).
 
 ### Clip triggers
 

@@ -24,7 +24,7 @@ Requirements: Node.js 18+ (`.env` files need 20.12+), npm.
 | `npm run dev:server` | Server with nodemon |
 | `npm run start:bridge` | OSC bridge only |
 | `npm run osc:test` | Sends test OSC messages to the bridge |
-| `npm test` | Security regression tests (starts throwaway servers on free ports, about 20 s) |
+| `npm test` | Security and playback regression tests (starts throwaway servers and bridges on free ports, about 20 s) |
 | `npm run build:all` | Cleans `server/static/{client-webapp,admin-frontend}`, builds both apps and copies them there |
 | `npm run client:build` / `admin:build` | Builds one app and copies it |
 | `npm run dev:client` / `dev:admin` | CRA dev servers (see below) |
@@ -68,7 +68,8 @@ remote-video-handler/
 │   ├── scripts/
 │   │   └── osc-sender.js     # OSC test sender (npm run osc:test)
 │   ├── test/
-│   │   └── security.test.js  # security regression tests (npm test)
+│   │   ├── security.test.js  # security regression tests (npm test)
+│   │   └── playback.test.js  # playback and OSC bridge regression tests (npm test)
 │   └── static/
 │       ├── videos/           # your videos (git-ignored, folder kept with .gitkeep)
 │       ├── client-webapp/    # client build (generated)
@@ -87,7 +88,7 @@ remote-video-handler/
 - **Input:** every Socket.IO payload goes through a validator in `protocol.js`; handlers are wrapped with `safe()` so an exception can't crash the process. Never use a value from the network as a key of a plain object (use a `Map`): `__proto__` is a valid string. Give every accepted string a maximum length.
 - **Authorisation:** events that control screens or expose the client list go in `ADMIN_EVENTS` (`sockets/client.socket.js`); REST routes that expose them use `requireAdmin` (`security.js`).
 - **JSDoc:** every module, exported function, route, socket handler and React component has a JSDoc block; shared types live in `protocol.js` (`@typedef`).
-- **Frontends:** function components and hooks; values read inside socket listeners are mirrored in refs.
+- **Frontends:** function components and hooks. Values read inside socket listeners live in refs that are updated **synchronously in the handler** (not in an effect after the render), so a listener never reads or reports a stale value; the client reports with `emitStatusUpdate({...})`, passing only the fields that changed.
 - **Line endings:** `.gitattributes` keeps `*.sh` and `Dockerfile` with LF (needed inside Linux containers).
 
 ## Adding videos
@@ -118,7 +119,7 @@ Example: a `seek` command that moves every screen to a given second.
    - pass the new field from `result.value` to `handleAdminCommand()` and add it to the `videoCommand` payload sent to each client.
 4. **Client** (`client-webapp/src/App.js`)
    - add a `case 'seek':` to the `switch (command)` of the `videoCommand` listener, e.g. `videoRef.current.currentTime = time`;
-   - report the result with `sendClientStatusInternal.current({...})` if the state changes.
+   - report the result with `emitStatusUpdate({...})` if the state changes (only the changed fields; update the matching ref first).
 5. **Admin** (`admin-frontend/src/App.js`)
    - add the control (button, input) and call `sendCommand(targetClientId, 'seek', null, null)`, extending `sendCommand` to include the new field in the emitted payload.
 6. **OSC (optional)** (`server/src/bridge/osc-bridge.js`)
@@ -134,6 +135,10 @@ Example: a `seek` command that moves every screen to a given second.
 npm test
 ```
 
-runs [`server/test/security.test.js`](../server/test/security.test.js) with the built-in Node test runner (no extra dependency). Each suite starts the real server (and the OSC bridge) as child processes on free ports with a temporary certificate and videos folder, then behaves like a device on the network: there is one test per finding of the [security review](CODE_REVIEW.md#security-review), plus one that checks the zero-configuration behaviour is unchanged. When you fix a security bug, add its test there.
+runs the two files in `server/test/` with the built-in Node test runner (no extra dependency).
 
-There are no functional or UI tests yet (the CRA example tests were removed: they tested the CRA template, not this app). A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for everything else.
+**[`security.test.js`](../server/test/security.test.js).** Each suite starts the real server (and the OSC bridge) as child processes on free ports with a temporary certificate and videos folder, then behaves like a device on the network: there is one test per finding of the [security review](CODE_REVIEW.md#security-review), plus one that checks the zero-configuration behaviour is unchanged. When you fix a security bug, add its test there.
+
+**[`playback.test.js`](../server/test/playback.test.js).** Regression tests for the server and bridge fixes of the [remediation](CODE_REVIEW.md#remediation): a command addressed by nickname reaches the connected screen rather than an older disconnected record (with the fallback when none is connected), a video change with an unknown video returns no target, and the bridge drops an OSC cue received while it is disconnected.
+
+There are no browser or UI tests yet (the CRA example tests were removed: they tested the CRA template, not this app), so nothing automated covers the playback logic of `client-webapp` or the dashboard. A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for the two React apps.

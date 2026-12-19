@@ -42,16 +42,21 @@ const SERVER_URL = window.location.origin;
  * muted, looping `<video>` with a small status overlay. A click/tap anywhere
  * requests fullscreen. The opacity command is applied to the whole page.
  *
- * Latest values are mirrored into refs so that the socket listeners (created
- * once per connection) always read fresh state.
+ * The Socket.IO connection is created once per registration session. All
+ * mutable values read inside socket listeners live in refs updated
+ * synchronously so that rapid commands never trigger reconnects or report
+ * stale values.
  *
  * @returns {JSX.Element}
  */
 function App() {
-    const [clientId, setClientId] = useState(localStorage.getItem('clientId') || null);
-    const [nickname, setNickname] = useState(localStorage.getItem('nickname') || null);
-    const [pendingNickname, setPendingNickname] = useState(''); // Value of the nickname input
-    const [isRegistered, setIsRegistered] = useState(!!localStorage.getItem('nickname')); // A nickname has been chosen
+    const initialClientId = localStorage.getItem('clientId') || null;
+    const initialNickname = localStorage.getItem('nickname') || null;
+
+    const [clientId, setClientId] = useState(initialClientId);
+    const [nickname, setNickname] = useState(initialNickname);
+    const [pendingNickname, setPendingNickname] = useState('');
+    const [isRegistered, setIsRegistered] = useState(!!initialNickname);
 
     const [currentVideoFilename, setCurrentVideoFilename] = useState(null);
     const [currentVideoId, setCurrentVideoId] = useState(null);
@@ -59,63 +64,63 @@ function App() {
     const [opacity, setOpacity] = useState(1);
     const [videoDownloadStatus, setVideoDownloadStatus] = useState('pending');
     const [downloadProgress, setDownloadProgress] = useState({ cachedCount: 0, totalCount: 0 });
+    const [mediaError, setMediaError] = useState(null);
 
     const videoRef = useRef(null);
     const socketRef = useRef(null);
-    const isConnectingRef = useRef(false);
     const shouldAutoplayAfterLoad = useRef(false);
 
-    const currentVideoIdRef = useRef(currentVideoId);
-    const currentVideoFilenameRef = useRef(currentVideoFilename);
-    const opacityRef = useRef(opacity);
-    const videoDownloadStatusRef = useRef(videoDownloadStatus);
-    const downloadProgressRef = useRef(downloadProgress);
+    const clientIdRef = useRef(initialClientId);
+    const nicknameRef = useRef(initialNickname);
+    const currentVideoIdRef = useRef(null);
+    const currentVideoFilenameRef = useRef(null);
+    const opacityRef = useRef(1);
+    const videoDownloadStatusRef = useRef('pending');
+    const downloadProgressRef = useRef({ cachedCount: 0, totalCount: 0 });
     const videoListRef = useRef([]);
-    const statusRef = useRef(status);
-
-    useEffect(() => {
-        currentVideoIdRef.current = currentVideoId;
-        currentVideoFilenameRef.current = currentVideoFilename;
-        opacityRef.current = opacity;
-        videoDownloadStatusRef.current = videoDownloadStatus;
-        downloadProgressRef.current = downloadProgress;
-        statusRef.current = status;
-    }, [currentVideoId, currentVideoFilename, opacity, videoDownloadStatus, downloadProgress, status]);
 
     /**
-     * Holds the function that reports this client's state to the server.
-     * Kept in a ref so callbacks created once can always call the latest version.
+     * Emits a partial `clientStatusUpdate` with only the fields that actually
+     * changed, so a command never reports stale pre-render ref values.
      *
-     * @type {React.MutableRefObject<((update: object) => void) | undefined>}
+     * @param {object} update - Fields to report.
+     * @returns {void}
      */
-    const sendClientStatusInternal = useRef();
+    const emitStatusUpdate = useCallback((update) => {
+        const socket = socketRef.current;
+        const id = clientIdRef.current;
+        if (!socket || !socket.connected || !id) return;
+        socket.emit('clientStatusUpdate', id, update);
+    }, []);
 
-    useEffect(() => {
-        /**
-         * Emits `clientStatusUpdate` with the full current state, overridden by
-         * `newStatusUpdate`. No-op while disconnected or before an id exists.
-         *
-         * @param {object} newStatusUpdate - Fields to override (e.g. `{ clientVideoStatus: 'playing' }`).
-         * @returns {void}
-         */
-        sendClientStatusInternal.current = (newStatusUpdate) => {
-            if (socketRef.current && socketRef.current.connected && clientId) {
-                const currentClientState = {
-                    status: statusRef.current,
-                    clientVideoStatus: videoRef.current ? (videoRef.current.paused ? 'paused' : 'playing') : 'unknown',
-                    currentVideoId: currentVideoIdRef.current,
-                    currentVideoFilename: currentVideoFilenameRef.current,
-                    opacity: opacityRef.current,
-                    videoDownloadStatus: videoDownloadStatusRef.current,
-                    downloadProgress: downloadProgressRef.current,
-                    nickname: nickname,
-                    ...newStatusUpdate
-                };
-                socketRef.current.emit('clientStatusUpdate', clientId, currentClientState);
-                console.log(`[CLIENT] Stato inviato al server per ${clientId}:`, currentClientState);
-            }
-        };
-    }, [clientId, nickname]);
+    /**
+     * Safely starts playback on the `<video>` element and reports the outcome
+     * without optimistically claiming `playing` before the promise resolves.
+     *
+     * @param {string} context - Label for error logging.
+     * @returns {void}
+     */
+    const attemptPlay = useCallback((context) => {
+        const video = videoRef.current;
+        if (!video) return;
+        const playPromise = video.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+            playPromise
+                .then(() => {
+                    setMediaError(null);
+                })
+                .catch((err) => {
+                    // AbortError is normal when a new source interrupts an in-flight play().
+                    if (err && err.name === 'AbortError') return;
+                    console.warn(`[CLIENT] Errore play (${context}):`, err);
+                    setMediaError(err ? err.message : 'Autoplay bloccato');
+                    emitStatusUpdate({
+                        clientVideoStatus: video.paused ? 'paused' : 'unknown',
+                        error: err ? err.message : 'Autoplay bloccato',
+                    });
+                });
+        }
+    }, [emitStatusUpdate]);
 
     /**
      * Requests fullscreen on the whole document (with vendor fallbacks).
@@ -124,226 +129,234 @@ function App() {
      * @returns {void}
      */
     const enterFullscreen = useCallback(() => {
-        // Already fullscreen: nothing to do (avoids a request on every tap).
         if (document.fullscreenElement || document.webkitFullscreenElement) return;
         const elem = document.documentElement;
         const request = elem.requestFullscreen || elem.webkitRequestFullscreen || elem.msRequestFullscreen;
         if (!request) return;
-        // requestFullscreen returns a Promise in modern browsers and rejects when the
-        // gesture is not allowed (e.g. some touchstart events): don't leave it unhandled.
         Promise.resolve(request.call(elem))
             .then(() => console.log('[CLIENT] Entrato in modalità Fullscreen.'))
             .catch(e => console.warn('[CLIENT] Fullscreen non consentito:', e.message));
     }, []);
 
     /**
-     * Fetches `GET /api/videos` and reports the "download" status.
-     *
-     * Despite the name, nothing is pre-downloaded while the service worker is
-     * disabled: once the list is fetched the status becomes `complete`
-     * (which enables the per-client buttons in the admin), `error` otherwise.
+     * Fetches `GET /api/videos` and reports the catalog status.
+     * Checks `response.ok` and `Array.isArray` so HTTP errors are reported as
+     * `error` instead of `complete`.
      *
      * @returns {Promise<void>}
      */
     const preloadVideos = useCallback(async () => {
-        console.log('[CLIENT] La funzionalità di precaricamento video tramite Service Worker è disabilitata.');
         try {
             const response = await fetch(`${SERVER_URL}/api/videos`);
-            const videos = await response.json();
-            videoListRef.current = videos;
-            console.log('[CLIENT] Lista video dal server (per riferimento):', videos);
-
-            setVideoDownloadStatus('complete');
-            setDownloadProgress({ cachedCount: videos.length, totalCount: videos.length });
-            if (sendClientStatusInternal.current) {
-                sendClientStatusInternal.current({ videoDownloadStatus: 'complete', downloadProgress: { cachedCount: videos.length, totalCount: videos.length } });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
             }
+            const videos = await response.json();
+            if (!Array.isArray(videos)) {
+                throw new Error('Risposta catalogo video non valida');
+            }
+            videoListRef.current = videos;
 
+            const progress = { cachedCount: videos.length, totalCount: videos.length };
+            videoDownloadStatusRef.current = 'complete';
+            downloadProgressRef.current = progress;
+            setVideoDownloadStatus('complete');
+            setDownloadProgress(progress);
+            emitStatusUpdate({
+                videoDownloadStatus: 'complete',
+                downloadProgress: progress,
+            });
         } catch (error) {
             console.error('[CLIENT] Errore nel recuperare la lista video:', error);
+            videoDownloadStatusRef.current = 'error';
             setVideoDownloadStatus('error');
-            if (sendClientStatusInternal.current) {
-                sendClientStatusInternal.current({ videoDownloadStatus: 'error', error: error.message });
-            }
+            emitStatusUpdate({
+                videoDownloadStatus: 'error',
+                error: error.message,
+            });
         }
-    }, []);
+    }, [emitStatusUpdate]);
 
+    // Socket lifecycle: created once per registration session.
     useEffect(() => {
-        console.warn('[CLIENT] Service Workers disabilitati o non supportati per scelta.');
-        setVideoDownloadStatus('not_supported');
-        if (sendClientStatusInternal.current) {
-            sendClientStatusInternal.current({ videoDownloadStatus: 'not_supported' });
-        }
-    }, []);
-    
-    /*
-     * Socket lifecycle: connect, register, listen for commands.
-     * Re-runs (disconnect + reconnect) when clientId or nickname change, e.g.
-     * after the server assigns them - see docs/CODE_REVIEW.md (CR-11).
-     * The cleanup disconnects the socket, which removes all its listeners.
-     */
-    useEffect(() => {
-        if (!isRegistered || isConnectingRef.current) return;
-        isConnectingRef.current = true;
+        if (!isRegistered) return;
 
         preloadVideos();
 
-        socketRef.current = io(SERVER_URL, {
-            reconnectionAttempts: 5,
+        const socket = io(SERVER_URL, {
+            reconnectionAttempts: Infinity,
             reconnectionDelay: 1000,
-            autoConnect: true
+            reconnectionDelayMax: 10000,
+            autoConnect: true,
         });
+        socketRef.current = socket;
 
-        socketRef.current.on('connect', () => {
+        socket.on('connect', () => {
             console.log('[CLIENT] Connesso al server Socket.IO');
             setStatus('Connesso');
-            // Invia l'ID del client (preso da localStorage) e il nickname
-            socketRef.current.emit('registerClient', { suggestedId: clientId, nickname });
-            isConnectingRef.current = false;
+            socket.emit('registerClient', {
+                suggestedId: clientIdRef.current,
+                nickname: nicknameRef.current,
+            });
         });
 
-        socketRef.current.on('connect_error', (error) => {
+        socket.on('connect_error', (error) => {
             console.error('[CLIENT] Errore di connessione Socket.IO:', error);
             setStatus('Errore di connessione');
-            isConnectingRef.current = false;
         });
 
-        socketRef.current.on('disconnect', (reason) => {
+        socket.on('disconnect', (reason) => {
             console.log(`[CLIENT] Disconnesso dal server Socket.IO. Motivo: ${reason}`);
             setStatus('Disconnesso');
         });
 
-        socketRef.current.on('nicknameUpdated', (newNickname) => {
+        socket.on('nicknameUpdated', (newNickname) => {
+            if (typeof newNickname !== 'string' || !newNickname) return;
             console.log(`[CLIENT] Nickname aggiornato dal server: ${newNickname}`);
+            nicknameRef.current = newNickname;
             setNickname(newNickname);
             localStorage.setItem('nickname', newNickname);
         });
 
         /**
-         * Applies a command from the server to the `<video>` and the local
-         * state, then reports the new state if something changed.
+         * Applies a command from the server to the `<video>` and local state,
+         * updating refs synchronously before reporting back.
          *
          * @param {VideoCommand} payload
          */
-        socketRef.current.on('videoCommand', ({ command, videoId, videoFilename, opacity: newOpacity, clientVideoStatus: newVideoStatus, clientId: assignedClientId, nickname: assignedNickname }) => {
-            console.log('[CLIENT] Comando video ricevuto:', { command, videoId, videoFilename, newOpacity, newVideoStatus, assignedClientId, assignedNickname });
-
-            if (assignedClientId && assignedClientId !== clientId) {
+        socket.on('videoCommand', ({ command, videoId, videoFilename, opacity: newOpacity, clientVideoStatus: newVideoStatus, clientId: assignedClientId, nickname: assignedNickname }) => {
+            if (assignedClientId && assignedClientId !== clientIdRef.current) {
+                clientIdRef.current = assignedClientId;
                 setClientId(assignedClientId);
                 localStorage.setItem('clientId', assignedClientId);
                 console.log(`[CLIENT] Assegnato/Aggiornato ID dal server: ${assignedClientId}`);
             }
 
-            if (assignedNickname && assignedNickname !== nickname) {
+            if (assignedNickname && assignedNickname !== nicknameRef.current) {
+                nicknameRef.current = assignedNickname;
                 setNickname(assignedNickname);
                 localStorage.setItem('nickname', assignedNickname);
                 console.log(`[CLIENT] Assegnato/Aggiornato Nickname dal server: ${assignedNickname}`);
             }
 
-            let statusUpdate = {};
-            let clientStateChanged = false;
+            const updateVideoState = (nextId, nextFilename) => {
+                currentVideoIdRef.current = nextId;
+                currentVideoFilenameRef.current = nextFilename;
+                setMediaError(null);
+                setCurrentVideoId(nextId);
+                setCurrentVideoFilename(nextFilename);
+            };
+
+            const isSameVideo = videoId === currentVideoIdRef.current
+                && videoFilename === currentVideoFilenameRef.current;
 
             switch (command) {
                 case 'changeVideo':
-                    if (videoId !== currentVideoIdRef.current || videoFilename !== currentVideoFilenameRef.current) {
-                        setCurrentVideoId(videoId);
-                        setCurrentVideoFilename(videoFilename);
-                        console.log(`[CLIENT] Cambio video a: ${videoFilename}`);
-                        clientStateChanged = true;
-                        shouldAutoplayAfterLoad.current = false;
+                    shouldAutoplayAfterLoad.current = false;
+                    if (!isSameVideo) {
+                        updateVideoState(videoId, videoFilename);
+                        emitStatusUpdate({
+                            currentVideoId: videoId,
+                            currentVideoFilename: videoFilename,
+                            clientVideoStatus: 'paused',
+                        });
+                    } else if (videoRef.current && !videoRef.current.paused) {
+                        videoRef.current.pause();
+                    } else {
+                        emitStatusUpdate({ clientVideoStatus: 'paused' });
                     }
                     break;
 
                 case 'changeVideoAndPlay':
-                    if (videoId !== currentVideoIdRef.current || videoFilename !== currentVideoFilenameRef.current) {
-                        setCurrentVideoId(videoId);
-                        setCurrentVideoFilename(videoFilename);
-                        console.log(`[CLIENT] Cambio video a: ${videoFilename} e avvio riproduzione.`);
-                        clientStateChanged = true;
-                        shouldAutoplayAfterLoad.current = true;
-                    } else {
-                        shouldAutoplayAfterLoad.current = true;
+                    shouldAutoplayAfterLoad.current = true;
+                    if (!isSameVideo) {
+                        updateVideoState(videoId, videoFilename);
+                        emitStatusUpdate({
+                            currentVideoId: videoId,
+                            currentVideoFilename: videoFilename,
+                        });
+                    } else if (videoRef.current) {
+                        if (videoRef.current.paused) {
+                            attemptPlay('changeVideoAndPlay');
+                        } else {
+                            emitStatusUpdate({ clientVideoStatus: 'playing' });
+                        }
                     }
                     break;
 
                 case 'play':
+                    shouldAutoplayAfterLoad.current = true;
                     if (videoRef.current) {
-                        videoRef.current.play().catch(e => console.error("[CLIENT] Errore play:", e));
-                        statusUpdate.clientVideoStatus = 'playing';
-                        clientStateChanged = true;
-                        shouldAutoplayAfterLoad.current = true;
+                        attemptPlay('play');
                     }
                     break;
 
                 case 'pause':
+                    shouldAutoplayAfterLoad.current = false;
                     if (videoRef.current) {
                         videoRef.current.pause();
-                        statusUpdate.clientVideoStatus = 'paused';
-                        clientStateChanged = true;
-                        shouldAutoplayAfterLoad.current = false;
+                    } else {
+                        emitStatusUpdate({ clientVideoStatus: 'paused' });
                     }
                     break;
 
                 case 'setOpacity':
                     if (typeof newOpacity === 'number' && newOpacity >= 0 && newOpacity <= 1 && newOpacity !== opacityRef.current) {
+                        opacityRef.current = newOpacity;
                         setOpacity(newOpacity);
-                        console.log(`[CLIENT] Opacità impostata a: ${newOpacity}`);
-                        clientStateChanged = true;
+                        emitStatusUpdate({ opacity: newOpacity });
                     }
                     break;
 
-                case 'updateState':
-                    if (assignedClientId && assignedClientId !== clientId) {
-                        setClientId(assignedClientId);
-                        localStorage.setItem('clientId', assignedClientId);
+                case 'updateState': {
+                    const catalogReady = videoDownloadStatusRef.current !== 'pending';
+                    if (videoId !== undefined && videoFilename !== undefined && !isSameVideo) {
+                        updateVideoState(videoId, videoFilename);
                     }
-                    if (assignedNickname && assignedNickname !== nickname) {
-                        setNickname(assignedNickname);
-                        localStorage.setItem('nickname', assignedNickname);
-                    }
-                    
-                    if (videoId !== undefined && videoFilename !== undefined && (videoId !== currentVideoIdRef.current || videoFilename !== currentVideoFilenameRef.current)) {
-                        setCurrentVideoId(videoId);
-                        setCurrentVideoFilename(videoFilename);
-                        clientStateChanged = true;
-                    }
-                    if (typeof newOpacity === 'number' && newOpacity !== opacityRef.current) {
+                    if (typeof newOpacity === 'number' && newOpacity >= 0 && newOpacity <= 1 && newOpacity !== opacityRef.current) {
+                        opacityRef.current = newOpacity;
                         setOpacity(newOpacity);
-                        clientStateChanged = true;
                     }
-                    if (newVideoStatus && newVideoStatus === 'playing' && videoRef.current && videoRef.current.paused) {
-                        videoRef.current.play().catch(e => console.error("[CLIENT] Errore play in updateState:", e));
-                        clientStateChanged = true;
-                    } else if (newVideoStatus === 'paused' && videoRef.current && !videoRef.current.paused) {
-                        videoRef.current.pause();
-                        clientStateChanged = true;
+
+                    if (newVideoStatus === 'playing') {
+                        shouldAutoplayAfterLoad.current = true;
+                        // If the same video is already loaded, start immediately;
+                        // otherwise `handleLoadedData` will trigger playback.
+                        if (isSameVideo && videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.paused) {
+                            attemptPlay('updateState');
+                        }
+                    } else if (newVideoStatus === 'paused') {
+                        shouldAutoplayAfterLoad.current = false;
+                        if (videoRef.current && !videoRef.current.paused) {
+                            videoRef.current.pause();
+                        }
+                    }
+
+                    // Report catalog status immediately if it finished before
+                    // the socket registered, so admin buttons never stay stuck.
+                    if (catalogReady) {
+                        emitStatusUpdate({
+                            videoDownloadStatus: videoDownloadStatusRef.current,
+                            downloadProgress: downloadProgressRef.current,
+                        });
                     }
                     break;
+                }
 
                 default:
                     console.log('[CLIENT] Comando sconosciuto:', command);
             }
-
-            if (Object.keys(statusUpdate).length > 0 || clientStateChanged) {
-                if (sendClientStatusInternal.current) {
-                    sendClientStatusInternal.current(statusUpdate);
-                }
-            }
         });
 
         return () => {
-            if (socketRef.current) {
-                socketRef.current.disconnect();
-                socketRef.current = null;
-            }
-            isConnectingRef.current = false;
+            socket.disconnect();
+            socketRef.current = null;
         };
-    }, [isRegistered, clientId, nickname, preloadVideos]);
+    }, [isRegistered, preloadVideos, emitStatusUpdate, attemptPlay]);
 
     // Loads the new source into the <video> whenever the file name changes.
     useEffect(() => {
         if (videoRef.current && currentVideoFilename) {
-            // Encode the name: files with spaces, '#' or '?' must still resolve.
             const videoSrc = `${SERVER_URL}/videos/${encodeURIComponent(currentVideoFilename)}`;
             if (videoRef.current.src !== videoSrc) {
                 videoRef.current.src = videoSrc;
@@ -352,75 +365,54 @@ function App() {
         }
     }, [currentVideoFilename]);
 
-    /**
-     * `<video>` event handlers: report the real playback status to the server.
-     * Ignored while the tab is hidden (the browser may pause it on its own).
-     *
-     * @returns {void}
-     */
-    const handleVideoPlay = useCallback(() => {
+    const handleVideoPlaying = useCallback(() => {
         if (document.hidden) return;
-        if (sendClientStatusInternal.current) {
-            sendClientStatusInternal.current({ clientVideoStatus: 'playing' });
-        }
-    }, []);
+        setMediaError(null);
+        emitStatusUpdate({ clientVideoStatus: 'playing' });
+    }, [emitStatusUpdate]);
 
     const handleVideoPause = useCallback(() => {
         if (document.hidden) return;
-        if (sendClientStatusInternal.current) {
-            sendClientStatusInternal.current({ clientVideoStatus: 'paused' });
-        }
-    }, []);
+        emitStatusUpdate({ clientVideoStatus: 'paused' });
+    }, [emitStatusUpdate]);
 
     const handleVideoEnded = useCallback(() => {
         if (document.hidden) return;
-        if (sendClientStatusInternal.current) {
-            sendClientStatusInternal.current({ clientVideoStatus: 'ended' });
-        }
-    }, []);
+        emitStatusUpdate({ clientVideoStatus: 'ended' });
+    }, [emitStatusUpdate]);
 
-    /**
-     * `loadeddata` handler: starts playback if the last command asked for it
-     * (`changeVideoAndPlay` / `play` received while the video was loading).
-     *
-     * @returns {void}
-     */
+    const handleVideoError = useCallback(() => {
+        const errCode = videoRef.current && videoRef.current.error ? videoRef.current.error.code : 'unknown';
+        const message = `Errore caricamento video (codice ${errCode})`;
+        console.error(`[CLIENT] ${message}: ${currentVideoFilenameRef.current}`);
+        setMediaError(message);
+        emitStatusUpdate({
+            clientVideoStatus: 'unknown',
+            error: message,
+        });
+    }, [emitStatusUpdate]);
+
     const handleLoadedData = useCallback(() => {
         if (shouldAutoplayAfterLoad.current && videoRef.current) {
-            videoRef.current.play().catch(e => console.error("[CLIENT] Errore nell'autoplay dopo caricamento dati:", e));
             shouldAutoplayAfterLoad.current = false;
-            if (sendClientStatusInternal.current) {
-                sendClientStatusInternal.current({ clientVideoStatus: 'playing' });
-            }
+            attemptPlay('loadeddata');
         }
-    }, []);
+    }, [attemptPlay]);
 
-    /**
-     * @returns {string} Label for the "Download Video" line of the overlay.
-     */
-    const displayDownloadStatus = () => {
+    const displayCatalogStatus = () => {
         if (videoDownloadStatus === 'pending' && downloadProgress.totalCount > 0) {
-            return `SCARICAMENTO (browser): ${downloadProgress.cachedCount}/${downloadProgress.totalCount}`;
-        } else if (videoDownloadStatus === 'not_supported') {
-            return 'NON SUPPORTATO (SW disabilitato)';
+            return `CARICAMENTO: ${downloadProgress.cachedCount}/${downloadProgress.totalCount}`;
         }
         return videoDownloadStatus.toUpperCase();
     };
 
-    /**
-     * Saves the typed nickname and enables the connection effect.
-     * Shows an alert if the nickname is blank.
-     *
-     * @returns {void}
-     */
     const handleConnect = () => {
         if (pendingNickname.trim()) {
             const finalNickname = pendingNickname.trim();
+            nicknameRef.current = finalNickname;
             setNickname(finalNickname);
             localStorage.setItem('nickname', finalNickname);
             setIsRegistered(true);
-
-            // Se non c'è un clientId, non fa nulla qui. La registrazione avverrà nell'useEffect
         } else {
             alert('Per favore, inserisci un nickname.');
         }
@@ -455,10 +447,11 @@ function App() {
                         key={currentVideoId}
                         ref={videoRef}
                         className="fullscreen-video"
-                        onPlay={handleVideoPlay}
+                        onPlaying={handleVideoPlaying}
                         onPause={handleVideoPause}
                         onEnded={handleVideoEnded}
                         onLoadedData={handleLoadedData}
+                        onError={handleVideoError}
                         muted
                         loop
                         controls={false}
@@ -471,7 +464,8 @@ function App() {
                     <p>ID Client: {clientId || 'In attesa...'}</p>
                     <p>Nickname: {nickname}</p>
                     <p>Video: {currentVideoFilename || 'Nessuno'}</p>
-                    <p>Download Video: <span className={`status-${videoDownloadStatus}`}>{displayDownloadStatus()}</span></p>
+                    <p>Catalogo video: <span className={`status-${videoDownloadStatus}`}>{displayCatalogStatus()}</span></p>
+                    {mediaError && <p className="status-error">{mediaError}</p>}
                     <p>Clicca/Tocca per Fullscreen</p>
                 </div>
             </header>

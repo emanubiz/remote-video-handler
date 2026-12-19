@@ -60,7 +60,7 @@ Every item must be testable **offline, headless and without a GPU**:
 ### A4 - Test harness: simulated clients and generated videos
 
 - **Description:** a test harness that (1) generates test videos with ffmpeg: a large frame counter and a burned-in timecode, several resolutions/frame rates, short loops; (2) starts the server on a free port with a temporary videos folder; (3) opens N clients and the admin with **Playwright** (headless Chromium); (4) reads the frame currently displayed on each client (from the burned-in counter, via canvas capture or `requestVideoFrameCallback` metadata). Plus unit tests for services and validators.
-- **Motivation:** today there are no tests; every later sprint (sync, effects, wall, replay) needs to measure what each screen shows.
+- **Motivation:** today there are only server-level regression tests (`server/test/security.test.js`, `server/test/playback.test.js`): nothing checks what a screen really shows; every later sprint (sync, effects, wall, replay) needs to measure what each screen shows.
 - **Dependencies:** none (easier after A1).
 - **Done when:** `npm test` runs offline and headless, without a GPU, on Windows and Linux; it generates the videos, starts the server, connects 4 simulated clients and checks that `changeVideoAndPlay` from the admin makes every client display the expected video (frame counter readable and increasing); unit coverage of `protocol` and `services` >= 80%.
 - **Size:** L
@@ -305,6 +305,7 @@ Every item must be testable **offline, headless and without a GPU**:
 <a id="g1"></a>
 ### G1 - A reconnecting client rejoins the current state
 
+- **Status:** [CR-11](CODE_REVIEW.md#cr-11), [CR-12](CODE_REVIEW.md#cr-12), [CR-13](CODE_REVIEW.md#cr-13) and [CR-14](CODE_REVIEW.md#cr-14) are **done** (see the [remediation](CODE_REVIEW.md#remediation)): the socket is no longer recreated, the catalog status always arrives, `playing` is reported only when confirmed, and a screen that comes back resumes playing. Left: [CR-10](CODE_REVIEW.md#cr-10) and the playback position.
 - **Description:** on reconnection a client gets back its identity and the current state: video, **playback position** (from the shared clock), play/pause, effects. Includes the fixes for [CR-10](CODE_REVIEW.md#cr-10) (id take-over, ownership token), [CR-11](CODE_REVIEW.md#cr-11) (socket recreated on id change), [CR-12](CODE_REVIEW.md#cr-12), [CR-13](CODE_REVIEW.md#cr-13) (status reported only when confirmed) and [CR-14](CODE_REVIEW.md#cr-14) (paused after reconnection).
 - **Motivation:** Wi-Fi drops and page reloads are normal during a show.
 - **Dependencies:** A3; B2 for the position.
@@ -332,6 +333,7 @@ Every item must be testable **offline, headless and without a GPU**:
 <a id="g4"></a>
 ### G4 - Healthcheck and structured logs
 
+- **Status:** the bridge reconnecting forever with backoff and the container exiting when one of its processes dies are **done** (CR-32, see the [remediation](CODE_REVIEW.md#remediation)). Left: `/healthz`, Docker `HEALTHCHECK`, JSON logs.
 - **Description:** `GET /healthz` (server up, videos folder readable, bridge connected, number of clients); Docker `HEALTHCHECK`; JSON logs (e.g. pino) with request/socket ids; bridge reconnects forever with backoff; the container exits if one of its processes dies ([CR-32](CODE_REVIEW.md)).
 - **Motivation:** know quickly what's wrong on site; let Docker restart a broken container.
 - **Dependencies:** none.
@@ -355,6 +357,7 @@ Ideas found during the code review, not in the original list.
 <a id="x2"></a>
 ### X2 - Dependency hygiene (extra)
 
+- **Status:** the Docker image is on `node:24-alpine` since the [remediation](CODE_REVIEW.md#remediation) (it was Node 18). Everything else is left.
 - **Description:** npm workspaces (server, client, admin, protocol) with separate dependencies; remove unused packages (`qrcode-terminal` unless X4, `web-vitals`, `@testing-library/*`, unused `workbox-*`); runtime patch updates from `npm audit fix`; Docker base image on Node 22 LTS; Renovate/Dependabot.
 - **Motivation:** the runtime image ships the whole CRA toolchain; 4 critical advisories ([CR-26](CODE_REVIEW.md), [CR-34](CODE_REVIEW.md)).
 - **Dependencies:** A1.
@@ -364,6 +367,7 @@ Ideas found during the code review, not in the original list.
 <a id="x3"></a>
 ### X3 - Traffic and performance (extra)
 
+- **Status:** the admin room (security review), the throttled opacity slider and the removal of the extra `/api/clients` fetch ([remediation](CODE_REVIEW.md#remediation)) are **done**. Left: diff updates and the cached video list.
 - **Description:** admins in their own room (screens stop receiving `clientListUpdate`); diff updates instead of the full list; throttled opacity slider; cached video list refreshed with `fs.watch`; drop the extra `/api/clients` fetch after each command.
 - **Motivation:** [CR-29](CODE_REVIEW.md), [CR-30](CODE_REVIEW.md); matters with dozens of screens on Wi-Fi.
 - **Dependencies:** A3.

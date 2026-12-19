@@ -67,10 +67,13 @@ const getClientsListForApi = () => [...clients.values()];
 
 /**
  * @param {string} nickname
- * @returns {ClientState|undefined} The first client with that nickname, connected or not.
+ * @returns {ClientState|undefined} The connected client with that nickname, or
+ *   the first disconnected one if none is currently connected.
  */
 const getClientByNickname = (nickname) => {
-    return getClientsListForApi().find(client => client.nickname === nickname);
+    const all = getClientsListForApi();
+    return all.find(client => client.nickname === nickname && client.status === STATUS.CONNECTED)
+        || all.find(client => client.nickname === nickname);
 };
 
 /**
@@ -199,7 +202,8 @@ const handleAdminCommand = (targetClientId, command, videoId, opacity) => {
         : undefined;
 
     if (isVideoChange && !videoToPlay) {
-        log.warn(`Video "${videoId}" non trovato`);
+        log.warn(`Video "${videoId}" non trovato: comando "${command}" ignorato`);
+        return clientsToUpdate;
     }
 
     /** @param {ClientState} client */

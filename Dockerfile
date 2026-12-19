@@ -3,7 +3,7 @@
 
 # Stage 1: install every dependency (root package.json holds them all,
 # the two React apps resolve their modules from the root node_modules).
-FROM node:18-alpine AS deps
+FROM node:24-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -11,7 +11,7 @@ RUN npm ci
 # Stage 2: build the client PWA.
 # `npm run client:build` builds client-webapp/ and copies the output to
 # server/static/client-webapp/, which is where Express serves it from.
-FROM node:18-alpine AS client-builder
+FROM node:24-alpine AS client-builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
@@ -19,7 +19,7 @@ COPY client-webapp/ ./client-webapp/
 RUN npm run client:build
 
 # Stage 3: build the admin dashboard (output in server/static/admin-frontend/).
-FROM node:18-alpine AS admin-builder
+FROM node:24-alpine AS admin-builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
@@ -27,7 +27,7 @@ COPY admin-frontend/ ./admin-frontend/
 RUN npm run admin:build
 
 # Stage 4: runtime image.
-FROM node:18-alpine
+FROM node:24-alpine
 WORKDIR /usr/src/app
 ENV NODE_ENV=production
 

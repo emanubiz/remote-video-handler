@@ -31,14 +31,16 @@ Then:
 
 ## Autoplay blocked / video doesn't start
 
-**Symptom:** the admin says *playing* but the screen shows a still frame or a black screen; the browser console shows `NotAllowedError` or `Errore play`.
+**Symptom:** after *Play* the screen shows a still frame or a black screen; the admin shows it as `paused` or `unknown` instead of `playing`, the overlay on the screen shows an error line, and the browser console shows `NotAllowedError` or `Errore play`.
 
 - Videos are **muted** on purpose (browsers allow muted autoplay). Don't remove `muted` from the `<video>`.
 - **Tap the screen once** after opening the page: it counts as a user gesture (and enters fullscreen); some browsers then allow playback.
 - **Low Power Mode (iOS) / battery saver (Android)** block autoplay: disable them on show devices.
 - A **background tab** or a locked screen pauses the video: keep the page in front and disable auto-lock.
-- The admin may show *playing* even if playback was refused, because the client reports `playing` before the browser confirms it ([CR-13](CODE_REVIEW.md#cr-13)). Check the screen itself.
-- After a **reconnection** a screen can stay paused although the server state says playing ([CR-14](CODE_REVIEW.md#cr-14)): send *Play* again.
+- The admin shows `playing` only when the browser really started playback (the screen reports it from the `<video>` `playing` event). If `play()` is refused, the screen reports `paused` and shows the browser's message in its overlay.
+- `Errore caricamento video (codice N)` in the overlay (admin: `unknown`): the file could not be loaded or decoded. Check that it still exists on the server, and its format (below).
+- A screen in a **hidden tab** does not report playback changes: what the admin shows for it may be out of date until the page is visible again.
+- A screen that **reloads or reconnects** gets its video back and resumes playing by itself if it was playing, from the beginning of the file.
 - **Format:** `.mov` (ProRes/HEVC) often doesn't play in Chrome/Android. Re-encode to H.264 MP4:
   ```bash
   ffmpeg -i input.mov -c:v libx264 -pix_fmt yuv420p -profile:v high -crf 20 -movflags +faststart -an output.mp4
@@ -51,25 +53,26 @@ Check in this order:
 
 1. **Can the device reach the server?** Open `https://<server-ip>:3000/api/videos` on the device. If it doesn't load: wrong IP, different network, firewall (TCP 3000), or AP/client isolation on the Wi-Fi.
 2. **Certificate accepted** on that address? See [above](#certificate-warning-on-phones-and-tablets).
-3. **Overlay on the screen:** "Stato: Connesso" means the socket is up. "Errore di connessione" after 5 attempts: reload the page.
+3. **Overlay on the screen:** "Stato: Connesso" means the socket is up. With "Errore di connessione" or "Disconnesso" the screen keeps retrying by itself (1 to 10 seconds apart, forever): no reload is needed once the server is reachable again.
 4. **Server log:** each registration logs `Client registrato` or `Client riconnesso`. `registerClient ignorato ... nickname must be a non-empty string` means the stored nickname is broken: clear the site data on the device and type it again.
 5. **Admin out of date:** switch tab and back (the admin asks for a sync), or reload it.
 6. **Duplicate / changing ids:** a device that reconnects before the server noticed its old connection dropped gets a new id, and the old one stays *Connesso* for a while ([CR-10](CODE_REVIEW.md#cr-10)). It cleans up by itself after about 45 seconds.
 7. **Nickname with a number added** (`Schermo 1-482`): another connected screen already uses that nickname. Rename one of them by clearing its site data.
-8. **Buttons disabled in the admin** for a screen: they are enabled only when the screen reports download *COMPLETE*. Reload the screen; if it persists see [CR-12](CODE_REVIEW.md#cr-12).
+8. **Buttons disabled in the admin** for a screen: they are enabled only while the dashboard itself is connected (*Server: Connesso* at the top) and the screen reports *Catalogo video* **COMPLETE**. **ERROR** means the screen could not read `/api/videos` ([below](#other-problems)): fix the cause and reload the screen.
 
 To reset a screen's identity: clear the site data for the server's address in the browser (removes `clientId` and `nickname` from localStorage).
 
 ## OSC commands don't arrive
 
 1. **Is the bridge running?** `npm start` starts it; with `npm run server` you must also run `npm run start:bridge`. Its log should show `Server OSC in ascolto su 0.0.0.0:9000` and `Connesso al server Socket.IO`.
-2. **Bridge connected to the server?** At startup the bridge may log one `Errore di connessione ... xhr poll error` (it starts before the server); it retries every 3 s. After 5 failures it stops (`Riconnessione al server fallita`): restart it. If the server isn't on `https://localhost:3000`, set `BRIDGE_SERVER_URL`.
+2. **Bridge connected to the server?** At startup the bridge may log one `Errore di connessione ... xhr poll error` (it starts before the server); it keeps retrying by itself, 3 s apart at first and up to 15 s, forever. If the server isn't on `https://localhost:3000`, set `BRIDGE_SERVER_URL`.
 3. **Test locally:** `npm run osc:test`. If the bridge logs `Invio adminCommand` the bridge works and the problem is on the sender side.
 4. **From another machine:** send to the server's **IP**, port **9000**, **UDP**. Open UDP 9000 in the firewall. With Docker, publish it as `-p 9000:9000/udp`.
 5. **Address:** must match exactly (case-sensitive, e.g. `/command/changeVideoAndPlay`). Unknown addresses are logged as `Indirizzo OSC non riconosciuto`. With `LOG_LEVEL=debug` the bridge logs every OSC message received.
 6. **Arguments:** `changeVideo*` needs the **file name** as a string (`intro.mp4`, as in `/api/videos`); `setOpacity` needs a number between 0 and 1. Invalid values are rejected by the server: look for `adminCommand ignorato` or `Video "..." non trovato` in the **server** log.
 7. **Target:** commands go to the target set with `/command/setTarget` (default `all`). A wrong target logs `Target "..." non trovato` in the server log. Use `/command/getTargets` to list the ids.
 8. **Resolume:** enable OSC output in *Preferences > OSC*, pointing to the server IP and port 9000. The built-in trigger `/composition/layers/1/clips/1/connect` loads `video2.mp4`: that file must exist.
+9. **Cues sent while the bridge was disconnected** are dropped on purpose (`OSC ignorato (bridge disconnesso)` in the bridge log) and never replayed: send them again once the bridge logs `Connesso al server Socket.IO`.
 
 ## Admin token and security limits
 
@@ -98,9 +101,12 @@ These apply only if you configured the options in [CONFIGURATION.md](CONFIGURATI
 | Symptom | Cause / fix |
 |---------|-------------|
 | `GET /api/videos` returns 500 | The videos folder doesn't exist or isn't readable: create `server/static/videos` (or fix `VIDEOS_DIR`). |
+| Admin shows "Impossibile leggere la lista video (HTTP 500)"; a screen shows *Catalogo video: ERROR* | Same cause as the line above. Fix it, then reload the admin and the screens. |
+| Admin shows *Server: Disconnesso* and its controls are disabled | The dashboard lost the connection to the server. It reconnects by itself when the server is reachable again. |
 | Admin shows no videos | The folder is empty or files have an unsupported extension. |
 | `/admin` or `/client` shows an `ENOENT ... index.html` error or a blank page | Frontends not built: run `npm run build:all` (or `npm start`). |
 | Server exits with `EADDRINUSE` | Port 3000 (or `PORT`) is in use: stop the other process or change `PORT`. |
 | `npm run dev` stops with "Something is already running on port 3000" | Known: see [DEVELOPMENT.md](DEVELOPMENT.md#frontend-development). |
 | Docker: `start.sh: not found` or `/bin/sh^M` | `start.sh` has CRLF line endings: re-checkout with the `.gitattributes` in place, or convert it to LF. |
 | Docker: empty video list | Mount the videos volume on `/usr/src/app/server/static/videos`. |
+| Docker: the container stops or restarts by itself; log: `[start.sh] One process exited unexpectedly` | The server or the bridge exited and `start.sh` stopped the other one on purpose: the lines just above in `docker logs` say which one and why. |

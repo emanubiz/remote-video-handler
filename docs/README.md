@@ -17,7 +17,8 @@ Documentation for **Remote Video Handler**. Start from the [main README](../READ
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, responsibilities, main flows (with diagrams), state kept by the server, current limits |
 | [PROTOCOL.md](PROTOCOL.md) | Every Socket.IO event, REST endpoint and OSC command, with payloads and examples |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Local setup, folder structure, conventions, adding videos, adding a new command end to end |
-| [CODE_REVIEW.md](CODE_REVIEW.md) | Code review and security review findings: what was fixed, what is still open, by priority |
+| [CODE_REVIEW.md](CODE_REVIEW.md) | Code review, security review and remediation: what was fixed, how it was verified, what is still open, by priority |
+| [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md) | Second review pass: confirmed findings, new bugs and the phased plan (what is done, what comes next) |
 
 ## Where it's going
 
