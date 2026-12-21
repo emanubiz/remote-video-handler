@@ -50,6 +50,7 @@ flowchart TB
 | Security | `server/src/security.js` | Optional admin token (with brute-force throttling), browser origin policy, security headers, per-socket rate limiter |
 | Clients service | `server/src/services/clients.service.js` | Registry of screens and their target state; applies admin commands |
 | Videos service | `server/src/services/videos.service.js` | Lists playable files in `VIDEOS_DIR` |
+| State store | `server/src/services/state.store.js` | Loads and saves the registry in `STATE_FILE` (atomic writes) |
 | Config / logger | `server/src/config.js`, `server/src/utils/logger.js` | Environment configuration with defaults; leveled logs |
 | OSC bridge | `server/src/bridge/osc-bridge.js` | Separate process: OSC/UDP -> `adminCommand` over Socket.IO |
 | Client webapp | `client-webapp/` | One per screen: nickname, registration, fullscreen `<video>`, executes commands, reports status |
@@ -151,7 +152,11 @@ Screens and the bridge retry the connection forever, with a growing delay (up to
 
 ## State kept by the server
 
-All state is **in memory** in `clients.service.js` (a `Map` keyed by `clientId`, at most `MAX_CLIENTS` records) and is lost on restart.
+The state is **in memory** in `clients.service.js` (a `Map` keyed by `clientId`, at most `MAX_CLIENTS` records). The part that must survive a restart is also saved to `STATE_FILE` (`data/state.json`) by `state.store.js`: id, nickname, video, opacity, playback status, time of disconnection and hash of the screen's secret.
+
+- **Saving:** at most once every 500 ms and only if something changed, with a temp file, fsync and rename, so a crash leaves the previous file or the new one, never half of one. Pending changes are written on SIGINT / SIGTERM.
+- **Loading:** before the server listens. The content is validated like network input; bad records are skipped, an unusable file is set aside. Restored screens are *Disconnesso* until they come back and are reattached as in [flow 4](#4-disconnection-and-reconnection).
+- **Missing video:** checked when the screen reattaches, not at load. It gets the first video, paused; an empty videos folder changes nothing.
 
 ```js
 clients = Map {
@@ -184,12 +189,12 @@ Other state:
 
 - **Video list**: not cached; the folder is read on every request, registration and video command.
 - **OSC bridge**: the current target (`currentTarget`) and the last client list.
-- **Client webapp**: `clientId` and `nickname` in `localStorage`.
+- **Client webapp**: `clientId`, `nickname` and `clientSecret` in `localStorage`.
 
 ## Current limits
 
 - **No time synchronisation**: each screen executes a command when it arrives. Network latency, decoding and loading times differ, so screens start at slightly different moments and drift during long videos. Sprint B of the [roadmap](ROADMAP.md) addresses this.
-- **No persistence**: a server restart forgets every screen's assignment (screens re-register, but start again from the first video).
+- **Playback position is not kept**: after a reconnection or a server restart a screen gets its video back, but from the beginning of the file.
 - **Authentication is opt-in**: without `ADMIN_TOKEN` anyone on the network can open `/admin`; OSC is never authenticated (it can only be restricted by sender IP or bound to localhost). See [DEPLOYMENT.md](DEPLOYMENT.md#on-a-shared-network).
 - **Screens are not authenticated**: anyone on the network can register as a screen and download the videos. The id of a screen, though, can be reused only with its secret.
 - **Offline caching disabled**: the service worker is unregistered, so videos are streamed from the server (cached by the browser for 1 hour). The status shown as "Catalogo video" (field `videoDownloadStatus`) only means the video list was fetched.

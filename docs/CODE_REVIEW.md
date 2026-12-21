@@ -8,7 +8,9 @@ Rule followed: only changes that are **safe and don't change the intended behavi
 
 A dedicated **[security review](#security-review)** followed the first pass: its findings (`SEC-xx`) are in the second half of this document. It closed CR-25, CR-37 and CR-43 and the runtime part of CR-26.
 
-A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found. It is the last section of this document.
+A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
+
+The last section, **[robustness](#robustness)**, covers the reconnection race (CR-10) and the state lost on restart (CR-31).
 
 ## Baseline (before the changes)
 
@@ -59,7 +61,6 @@ Sorted by priority. "Backlog" points to the item that would solve it. The issues
 | CR-28 | P2 | client | Commands that arrive while a video is loading rely on one flag (`shouldAutoplayAfterLoad`) and on `<video key>` remounting. The [remediation](#remediation) made every command set the flag consistently (same-video commands and `updateState` included), but there is still no command queue or explicit state machine. | Small state machine for loading/playing. | [B2](BACKLOG.md#b2) |
 | CR-29 | P2 | perf | **Full-list broadcast**: every `clientStatusUpdate` and every `adminCommand` sends the full client list to the admin room (with `ADMIN_TOKEN` set, screens do not receive it; without a token every socket is in the admin room). *Done in the [remediation](#remediation):* the opacity slider is throttled (25 commands per second per screen) and the extra `/api/clients` fetch after each command is gone. | Send diffs. | [X3](BACKLOG.md#x3) |
 | CR-30 | P2 | perf | The videos folder is read synchronously (`readdirSync`) on every registration, video command and list request. Fine for tens of files, blocks the event loop on slow disks. | Cache the list, refresh with `fs.watch`. | [X3](BACKLOG.md#x3) |
-| CR-31 | P2 | ops | No persistence: a server restart forgets all assignments. | Persist state. | [G2](BACKLOG.md#g2) |
 | CR-33 | P2 | dev | `npm run dev` doesn't work (CRA dev servers on port 3000, client dev can't reach Socket.IO). | Vite with proxy to the HTTPS server. | [A1](BACKLOG.md#a1) |
 | CR-34 | P2 | deps | Every runtime and build dependency (React, react-scripts, workbox, testing-library) is in the root `dependencies`, so the runtime Docker image installs the whole CRA toolchain (the image is about 1 GB). Unused: `web-vitals`, `@testing-library/*`, most `workbox-*` (`qrcode-terminal` and `rimraf` are `devDependencies`, so they are not in the image). *Done in the [remediation](#remediation):* the image moved from Node 18 (end of life) to `node:24-alpine`. | Split server and frontend dependencies (workspaces), remove unused ones. | [A1](BACKLOG.md#a1), [X2](BACKLOG.md#x2) |
 | CR-35 | P2 | client | The service worker is **unregistered** (`index.js`) although the README described an offline PWA; the `CACHE_VIDEOS` message handler is never used; the video route only matches `.mp4`. The status shown as "Catalogo video" (it was "Download"; field `videoDownloadStatus`) only means "video list fetched". | Re-enable with explicit video pre-caching and real progress. | [G3](BACKLOG.md#g3) |
@@ -238,14 +239,19 @@ Fourth pass, on the branch `feat/reconnect-identity-and-persistence`: the issues
 | ID | Prio | Area | Problem | Fix |
 |----|------|------|---------|-----|
 | <a id="cr-10"></a>CR-10 | P1 | server, client | **Reconnection race.** A screen that reconnected before the server noticed its old socket had dropped (up to ~45 s: ping interval + timeout) got a **new id** and lost its assignment; the old record stayed *Connesso* until the timeout. | Each screen keeps a random secret and sends it with `registerClient`; the server stores only its SHA-256. With the right secret, a record still bound to another socket is taken over if that socket does not answer `presenceCheck` within 2 s. A socket that answers is a second window of the same browser: it keeps the record and the new one gets its own id, as before. A protected id is refused without its secret, even while disconnected (part of [SEC-R1](#sec-r1)). |
+| <a id="cr-31"></a>CR-31 | P2 | server, ops | **No persistence.** A server restart forgot every assignment: the screens came back on the first video, paused. | The registry is saved to `STATE_FILE` (`data/state.json`) with debounced atomic writes and restored, validated, before listening; pending changes are saved on SIGINT / SIGTERM. The secret hashes are saved too, so protected ids stay protected. An unusable file is set aside and never stops the server. |
+| new | P2 | server | A screen whose video had been removed from the folder kept being sent the missing file. | On registration it gets the first video, paused, with a `WARN`. |
 
 ### Changes for existing setups (robustness)
 
 - Screens already registered keep their id: the secret is stored the first time they reattach. No action needed, except reloading the pages after the update.
 - Custom screens that send no `clientSecret` work as before, race included. To benefit from the fix they must send a stable secret **and** answer `presenceCheck` by calling its acknowledgement ([PROTOCOL.md](PROTOCOL.md#presencecheck)).
+- The server now writes `data/state.json` in the folder it is started from. `STATE_FILE=` (empty) restores the old behaviour. With Docker, mount `/usr/src/app/data` to keep it when the container is recreated.
+- A restart no longer resets the screens: to start from scratch, stop the server and delete the file.
 
 ### Verification (robustness)
 
-- `npm test` (Windows 11, Node 24): 37 tests, **36 passed, 1 skipped** (the key file mode, POSIX only). 11 are new, in [`reconnect.test.js`](../server/test/reconnect.test.js), against a real server process.
+- `npm test`: 56 tests. Linux (Ubuntu on WSL 2, Node 24): **56 passed**. Windows 11 (Node 24): **53 passed, 3 skipped** (POSIX only: key file mode, save on SIGTERM and on SIGINT). 30 are new, in [`reconnect.test.js`](../server/test/reconnect.test.js) and [`persistence.test.js`](../server/test/persistence.test.js), mostly against a real server process.
+- `start.sh` on Linux, stopped with SIGTERM like `docker stop` does: both processes end in 0.2 s and the state is saved, with file mode `0600`.
 - `npm run client:build`: OK.
-- **Not verified:** the takeover with the real client page in a browser, and with a real network drop on a phone or tablet. The tests simulate the dead socket with a client that does not answer.
+- **Not verified:** the Docker image with the `data` volume; Ctrl+C on a Windows console; the takeover with the real client page in a browser, and with a real network drop on a phone or tablet. The tests simulate the dead socket with a client that does not answer.

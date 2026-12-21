@@ -46,7 +46,7 @@ async function startServer() {
 
     const env = { ...process.env };
     for (const name of ['ADMIN_TOKEN', 'ALLOWED_ORIGINS', 'MAX_CLIENTS', 'MAX_CONNECTIONS_PER_IP', 'CLIENT_EVENT_RATE',
-        'ADMIN_EVENT_RATE', 'TLS_KEY_PATH', 'TLS_CERT_PATH', 'STATIC_DIR']) {
+        'ADMIN_EVENT_RATE', 'TLS_KEY_PATH', 'TLS_CERT_PATH', 'STATIC_DIR', 'STATE_FILE']) {
         delete env[name];
     }
     Object.assign(env, {

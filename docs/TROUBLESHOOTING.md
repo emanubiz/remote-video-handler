@@ -108,5 +108,10 @@ These apply only if you configured the options in [CONFIGURATION.md](CONFIGURATI
 | Server exits with `EADDRINUSE` | Port 3000 (or `PORT`) is in use: stop the other process or change `PORT`. |
 | `npm run dev` stops with "Something is already running on port 3000" | Known: see [DEVELOPMENT.md](DEVELOPMENT.md#frontend-development). |
 | Docker: `start.sh: not found` or `/bin/sh^M` | `start.sh` has CRLF line endings: re-checkout with the `.gitattributes` in place, or convert it to LF. |
+| Server exits with `STATE_FILE (...) è dentro ...` | The state file would be downloadable: move it out of `STATIC_DIR` / `VIDEOS_DIR`. |
+| Log: `File di stato ...: rinominato in ...corrupt-...` | The saved state was unusable: the server started without it and set the file aside. Assign the videos again; the renamed file can be deleted. |
+| Log: `Salvataggio dello stato fallito` | The `STATE_FILE` folder is not writable or the disk is full. The show goes on, but a restart would lose the latest changes. The server keeps trying. |
+| Log: `il video "..." non esiste più` | The video assigned to that screen was removed or renamed: it got the first one, paused. |
+| Docker: assignments lost when the container is recreated | Mount a volume on `/usr/src/app/data`. |
 | Docker: empty video list | Mount the videos volume on `/usr/src/app/server/static/videos`. |
 | Docker: the container stops or restarts by itself; log: `[start.sh] One process exited unexpectedly` | The server or the bridge exited and `start.sh` stopped the other one on purpose: the lines just above in `docker logs` say which one and why. |

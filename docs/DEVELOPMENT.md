@@ -143,4 +143,6 @@ runs the files in `server/test/` (listed in the `test` script of `package.json`)
 
 **[`reconnect.test.js`](../server/test/reconnect.test.js).** Identity of a reconnecting screen ([CR-10](CODE_REVIEW.md#cr-10)): takeover of a record held by a dead socket (simulated by a client that never answers `presenceCheck`), a live second window, wrong or missing secrets, screens without a secret, the races during the probe, and a check that secrets and hashes never reach the admins, the REST API or the log.
 
+**[`persistence.test.js`](../server/test/persistence.test.js).** State kept across restarts ([CR-31](CODE_REVIEW.md#cr-31)): the server is killed and started again in the same temp folder. Covers what a screen gets back, protected ids, repeated kills during a stream of changes, unusable files and bad records, a deleted video, `MAX_CLIENTS`, persistence turned off, and the save on SIGTERM / SIGINT (skipped on Windows, where a signal just kills the process).
+
 There are no browser or UI tests yet (the CRA example tests were removed: they tested the CRA template, not this app), so nothing automated covers the playback logic of `client-webapp` or the dashboard. A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for the two React apps.

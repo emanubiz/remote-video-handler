@@ -12,6 +12,10 @@ server/static/client-webapp/
 server/static/videos/*
 !server/static/videos/.gitkeep
 
+# Persisted server state (STATE_FILE)
+/data/
+/server/data/
+
 # TLS certificates and private keys (generated at first start)
 cert/
 *.pem

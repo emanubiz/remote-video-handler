@@ -4,8 +4,11 @@
  *
  * The server is the source of truth for what each client *should* show
  * (video, opacity, play/pause). Clients report back what they *actually*
- * do with `clientStatusUpdate`. State lives only in memory: it is lost when
- * the server restarts (see `docs/BACKLOG.md`, Sprint G).
+ * do with `clientStatusUpdate`. The registry lives in memory; it can be
+ * exported and restored ({@link exportClients}, {@link restoreClients}) so
+ * that `server.js` keeps it across restarts in `STATE_FILE`. This module does
+ * no file I/O: it only reports changes to the listener set with
+ * {@link setChangeListener}.
  *
  * @module services/clients
  */
@@ -13,7 +16,7 @@
 const crypto = require('crypto');
 const config = require('../config');
 const videosService = require('./videos.service');
-const { STATUS, TARGET_ALL, VIDEO_CHANGE_COMMANDS } = require('../protocol');
+const { STATUS, TARGET_ALL, VIDEO_CHANGE_COMMANDS, validateStoredClient } = require('../protocol');
 const log = require('../utils/logger').createLogger('SERVICE');
 
 /** @typedef {import('../protocol').ClientState} ClientState */
@@ -48,6 +51,15 @@ const disconnectedAt = new Map();
  */
 const secretHashes = new Map();
 
+/** Called after anything that may have changed {@link exportClients}. */
+let changed = () => {};
+
+/**
+ * @param {() => void} listener - Called often: it must be cheap.
+ * @returns {void}
+ */
+const setChangeListener = (listener) => { changed = listener; };
+
 /**
  * @param {string} secret
  * @returns {Buffer} SHA-256 digest of the secret.
@@ -81,15 +93,91 @@ const matchesClientSecret = (clientId, secret) => {
 const setClientSecret = (clientId, secret) => {
     if (!secret || !clients.has(clientId) || secretHashes.has(clientId)) return;
     secretHashes.set(clientId, hashSecret(secret));
+    changed();
+};
+
+/** Download state of a screen that has not reported one yet. */
+const initialDownloadState = () => ({
+    videoDownloadStatus: 'pending',
+    downloadProgress: { cachedCount: 0, totalCount: 0 }
+});
+
+/**
+ * The part of the registry that survives a restart.
+ *
+ * @returns {import('../protocol').StoredClient[]} Copies, in registration
+ *   order. They contain the secret hashes: for the state file only.
+ */
+const exportClients = () => [...clients.values()].map(client => ({
+    clientId: client.clientId,
+    nickname: client.nickname,
+    currentVideoId: client.currentVideoId,
+    currentVideoFilename: client.currentVideoFilename,
+    opacity: client.opacity,
+    clientVideoStatus: client.clientVideoStatus,
+    disconnectedAt: disconnectedAt.get(client.clientId) ?? null,
+    secretHash: secretHashes.get(client.clientId)?.toString('hex') ?? null,
+}));
+
+/**
+ * Fills the registry with the records of the state file, all disconnected.
+ * To be called once, before the server accepts connections.
+ *
+ * Invalid and duplicate records are skipped. Above `MAX_CLIENTS` the most
+ * recently seen are kept. Videos are not checked here (the folder may not be
+ * mounted yet): see {@link registerClient}.
+ *
+ * @param {unknown[]} records - Untrusted content of the file.
+ * @param {number|null} savedAt - When the file was written (ms since epoch).
+ * @returns {number} How many clients were restored.
+ */
+const restoreClients = (records, savedAt) => {
+    const now = Date.now();
+    const valid = new Map();
+    const refused = [];
+    records.forEach((record, index) => {
+        const result = validateStoredClient(record);
+        if (!result.ok) refused.push(`#${index}: ${result.error}`);
+        else if (valid.has(result.value.clientId)) refused.push(`#${index}: duplicate clientId`);
+        else valid.set(result.value.clientId, result.value);
+    });
+    if (refused.length > 0) {
+        log.warn(`File di stato: ${refused.length} record scartati (${refused.slice(0, 5).join(', ')})`);
+    }
+
+    let kept = [...valid.values()];
+    if (config.maxClients && kept.length > config.maxClients) {
+        // `null` means connected when the server stopped: seen last of all.
+        const lastSeen = record => record.disconnectedAt ?? Number.MAX_SAFE_INTEGER;
+        const recent = new Set([...kept].sort((a, b) => lastSeen(b) - lastSeen(a)).slice(0, config.maxClients));
+        log.warn(`File di stato: ${kept.length} client, ripristinati i ${config.maxClients} visti più di recente (MAX_CLIENTS)`);
+        kept = kept.filter(record => recent.has(record));
+    }
+
+    kept.forEach(({ disconnectedAt: leftAt, secretHash, ...record }) => {
+        clients.set(record.clientId, {
+            ...record,
+            socketId: null,
+            status: STATUS.DISCONNECTED,
+            ...initialDownloadState()
+        });
+        // Same clock as `disconnectClient` (the eviction order depends on it).
+        // A screen that was connected left when the server stopped, taken as
+        // the time of the last write. Never in the future, should the clock
+        // have been set back, or newer disconnections would be evicted first.
+        disconnectedAt.set(record.clientId, Math.min(leftAt ?? savedAt ?? now, now));
+        if (secretHash) secretHashes.set(record.clientId, Buffer.from(secretHash, 'hex'));
+    });
+    return kept.length;
 };
 
 /**
  * First video in alphabetical order, used as the default for new clients.
  *
+ * @param {import('../protocol').VideoInfo[]} videos - The available videos.
  * @returns {{ id: string|null, filename: string|null }} Nulls if there are no videos.
  */
-const getFirstVideoDetails = () => {
-    const videos = videosService.listVideosSync();
+const getFirstVideoDetails = (videos) => {
     if (videos.length > 0) {
         return { id: videos[0].id, filename: videos[0].filename };
     }
@@ -151,8 +239,9 @@ const makeRoomForNewClient = () => {
  * Registers a new client or re-attaches a known one to a new socket.
  *
  * New clients start paused on the first available video with opacity 1.
- * Known clients keep their video/opacity; they get the first video only if
- * they had none.
+ * Known clients keep their video/opacity; they get the first video if they
+ * had none, or, paused, if theirs is no longer in the videos folder. An empty
+ * (or unreadable) folder changes nothing.
  *
  * @param {string} clientId - Id to register (already validated / generated).
  * @param {string} socketId - Socket.IO id of the connection.
@@ -161,7 +250,8 @@ const makeRoomForNewClient = () => {
  *   new and the registry is full of connected clients (`MAX_CLIENTS`).
  */
 const registerClient = (clientId, socketId, nickname) => {
-    const { id: firstVideoId, filename: firstVideoFilename } = getFirstVideoDetails();
+    const videos = videosService.listVideosSync();
+    const { id: firstVideoId, filename: firstVideoFilename } = getFirstVideoDetails(videos);
     const known = clients.get(clientId);
 
     if (!known) {
@@ -175,8 +265,7 @@ const registerClient = (clientId, socketId, nickname) => {
             currentVideoFilename: firstVideoFilename,
             opacity: 1,
             clientVideoStatus: 'paused',
-            videoDownloadStatus: 'pending',
-            downloadProgress: { cachedCount: 0, totalCount: 0 }
+            ...initialDownloadState()
         });
         log.info(`Client registrato (nuovo): ${clientId} con nickname ${nickname}`);
     } else {
@@ -187,12 +276,20 @@ const registerClient = (clientId, socketId, nickname) => {
         known.status = STATUS.CONNECTED;
         known.nickname = nickname;
 
-        // Give it a video if it had none and one is now available.
-        if (!known.currentVideoId && firstVideoId) {
+        // Give it a video if it had none and one is now available, or if its
+        // own was removed from the folder.
+        const missing = Boolean(known.currentVideoId && firstVideoId
+            && !videosService.findVideo(videos, known.currentVideoId));
+        if (missing) {
+            log.warn(`Client ${clientId}: il video "${known.currentVideoId}" non esiste più, uso "${firstVideoId}" in pausa`);
+            known.clientVideoStatus = 'paused';
+        }
+        if (missing || (!known.currentVideoId && firstVideoId)) {
             known.currentVideoId = firstVideoId;
             known.currentVideoFilename = firstVideoFilename;
         }
     }
+    changed();
     return clients.get(clientId);
 };
 
@@ -216,6 +313,7 @@ const updateClientStatus = (clientId, statusUpdate) => {
         delete update.nickname;
     }
     Object.assign(client, update);
+    changed();
 };
 
 /**
@@ -288,6 +386,7 @@ const handleAdminCommand = (targetClientId, command, videoId, opacity) => {
         }
     }
 
+    changed();
     return clientsToUpdate;
 };
 
@@ -306,6 +405,7 @@ const disconnectClient = (socketId) => {
         disconnectedAt.set(disconnectedClient.clientId, Date.now());
         // Drop the socket binding but keep the client record.
         disconnectedClient.socketId = null;
+        changed();
     }
     return disconnectedClient;
 };
@@ -342,4 +442,7 @@ module.exports = {
     hasClientSecret,
     matchesClientSecret,
     setClientSecret,
+    setChangeListener,
+    exportClients,
+    restoreClients,
 };

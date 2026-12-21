@@ -53,7 +53,7 @@ function startProcess(script, env, ready, cwd) {
         const cleanEnv = { ...process.env };
         for (const name of ['ADMIN_TOKEN', 'ALLOWED_ORIGINS', 'OSC_ALLOWED_SOURCES', 'BRIDGE_CA_PATH', 'MAX_CLIENTS',
             'MAX_CONNECTIONS_PER_IP', 'CLIENT_EVENT_RATE', 'PORT', 'HOST', 'VIDEOS_DIR', 'CERT_DIR', 'TLS_KEY_PATH',
-            'TLS_CERT_PATH', 'STATIC_DIR', 'OSC_LISTEN_HOST', 'OSC_LISTEN_PORT', 'BRIDGE_SERVER_URL', 'LOG_LEVEL']) {
+            'TLS_CERT_PATH', 'STATIC_DIR', 'OSC_LISTEN_HOST', 'OSC_LISTEN_PORT', 'BRIDGE_SERVER_URL', 'LOG_LEVEL', 'STATE_FILE']) {
             delete cleanEnv[name];
         }
         const child = spawn(process.execPath, [path.join(REPO, script)], { cwd, env: { ...cleanEnv, ...env } });

@@ -12,7 +12,7 @@ Designed for digital signage, multi-screen installations, video walls and live s
 - **Per-screen or global commands**: `play`, `pause`, `changeVideo`, `changeVideoAndPlay`, `setOpacity`
 - **OSC bridge** for Resolume, TouchDesigner or any OSC sender (UDP port 9000)
 - **Admin dashboard**: live list of screens with their status, current video and playback state
-- **Stable screen identity**: a screen that reloads or drops off the network gets its id, nickname, video and play/pause state back (as long as the server keeps running: state is in memory)
+- **Stable screen identity**: a screen that reloads or drops off the network gets its id, nickname, video, opacity and play/pause state back, also after a restart of the server (saved in `data/state.json`)
 - **Self-healing connections**: screens and the OSC bridge reconnect by themselves, for as long as it takes
 - **Automatic video discovery**: drop `.mp4`, `.webm`, `.ogg` or `.mov` files in a folder
 - **HTTPS built in**: a self-signed certificate is generated on first start
@@ -128,6 +128,7 @@ docker build -t remote-video-handler .
 docker run -p 3000:3000 -p 9000:9000/udp \
   -v "$(pwd)/videos:/usr/src/app/server/static/videos" \
   -v "$(pwd)/cert:/usr/src/app/cert" \
+  -v "$(pwd)/data:/usr/src/app/data" \
   remote-video-handler
 ```
 

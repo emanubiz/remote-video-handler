@@ -143,6 +143,9 @@ const CLIENT_ID_PATTERN = /^client-[A-Za-z0-9_-]{1,56}$/;
 /** Accepted shape of a screen's `clientSecret` (url-safe characters). */
 const CLIENT_SECRET_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 
+/** A SHA-256 digest in hex, as saved in the state file. */
+const SECRET_HASH_PATTERN = /^[0-9a-f]{64}$/i;
+
 /** Playback statuses a client may report. @type {ReadonlyArray<ClientVideoStatus>} */
 const CLIENT_VIDEO_STATUSES = Object.freeze(['playing', 'paused', 'ended', 'unknown']);
 
@@ -319,6 +322,53 @@ function validateAdminCommand(payload) {
 }
 
 /**
+ * A client record as saved in the state file (`STATE_FILE`).
+ *
+ * @typedef {object} StoredClient
+ * @property {string} clientId
+ * @property {string} nickname
+ * @property {string|null} currentVideoId
+ * @property {string|null} currentVideoFilename
+ * @property {number} opacity
+ * @property {ClientVideoStatus} clientVideoStatus
+ * @property {number|null} disconnectedAt - Ms since epoch, `null` if the
+ *   screen was connected.
+ * @property {string|null} secretHash - SHA-256 of the screen's secret (hex).
+ */
+
+/**
+ * Validates one record read from the state file, which is untrusted input.
+ * Every field must be valid: a record with, say, a damaged `secretHash` is
+ * refused as a whole rather than restored without protection.
+ *
+ * @param {unknown} record
+ * @returns {ValidationResult<StoredClient>} A copy with the known fields only,
+ *   or the name of the first invalid one.
+ */
+function validateStoredClient(record) {
+    if (!isPlainObject(record)) return { ok: false, error: 'record must be an object' };
+    const nickname = normalizeNickname(record.nickname);
+    const { clientId, currentVideoId, currentVideoFilename, opacity, clientVideoStatus, disconnectedAt, secretHash } = record;
+    const invalid = Object.entries({
+        clientId: isValidClientId(clientId),
+        nickname: nickname !== null,
+        currentVideoId: isShortStringOrNull(currentVideoId, MAX_LENGTH.videoId),
+        currentVideoFilename: isShortStringOrNull(currentVideoFilename, MAX_LENGTH.videoId),
+        opacity: isOpacity(opacity),
+        clientVideoStatus: CLIENT_VIDEO_STATUSES.includes(clientVideoStatus),
+        disconnectedAt: disconnectedAt === null || (Number.isFinite(disconnectedAt) && disconnectedAt >= 0),
+        secretHash: secretHash === null || (typeof secretHash === 'string' && SECRET_HASH_PATTERN.test(secretHash)),
+    }).find(([, valid]) => !valid);
+    if (invalid) return { ok: false, error: `invalid ${invalid[0]}` };
+    return {
+        ok: true,
+        value: {
+            clientId, nickname, currentVideoId, currentVideoFilename, opacity, clientVideoStatus, disconnectedAt, secretHash,
+        },
+    };
+}
+
+/**
  * Keeps only the known, well-typed fields of a `clientStatusUpdate`.
  * Unknown fields (e.g. `socketId`, `clientId`, `status`), fields with the
  * wrong type, unknown enum values and over-long strings are dropped, so a
@@ -354,5 +404,6 @@ module.exports = {
     normalizeNickname,
     validateRegisterClient,
     validateAdminCommand,
+    validateStoredClient,
     sanitizeStatusUpdate,
 };

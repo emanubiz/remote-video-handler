@@ -116,6 +116,7 @@ const STATIC_DIR = dir('STATIC_DIR', path.join(SERVER_DIR, 'static'));
  *   videosDir: string,
  *   adminBuildDir: string,
  *   clientBuildDir: string,
+ *   stateFile: string,
  *   oscListenHost: string,
  *   oscListenPort: number,
  *   bridgeServerUrl: string,
@@ -158,6 +159,10 @@ const config = Object.freeze({
     videosDir: dir('VIDEOS_DIR', path.join(STATIC_DIR, 'videos')),
     adminBuildDir: path.join(STATIC_DIR, 'admin-frontend'),
     clientBuildDir: path.join(STATIC_DIR, 'client-webapp'),
+
+    // Where the screen assignments are saved across restarts. Unlike the other
+    // variables, set but empty is not "use the default": it disables saving.
+    stateFile: process.env.STATE_FILE === '' ? '' : dir('STATE_FILE', './data/state.json'),
 
     // OSC bridge
     oscListenHost: str('OSC_LISTEN_HOST', '0.0.0.0'),

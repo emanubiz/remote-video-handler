@@ -316,7 +316,9 @@ Every item must be testable **offline, headless and without a GPU**:
 ### G2 - Server resumes after a restart
 
 - **Description:** persist the server state (clients, desired state, groups, presets, cue lists, mappings) to disk (JSON with atomic writes, or SQLite), load it at startup.
-- **Motivation:** a restart today loses every assignment ([CR-31](CODE_REVIEW.md)).
+- **Already there:** the screens (id, nickname, video, opacity, play/pause) are saved and restored: [CR-31](CODE_REVIEW.md#cr-31) is **done**, tests with a killed process included. The file has a `version` field for the additions below.
+- **Left:** groups, presets, cue lists, mappings and effects, each to be saved when it exists.
+- **Motivation:** a restart must not lose the setup of a show.
 - **Dependencies:** none (more valuable after C6, D4, F1).
 - **Done when:** after killing and restarting the server, reconnecting clients show the same video/opacity/effects as before, and the admin shows the same groups, presets and cue lists; a crash during a write never leaves an unreadable state file (test with a killed process).
 - **Size:** M

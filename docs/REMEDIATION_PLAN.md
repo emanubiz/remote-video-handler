@@ -8,7 +8,7 @@ Joint review of `chore/cleanup-docs-backlog` (`c629a45`) carried out with an ind
 |-------|-------|
 | 1 - Immediate stabilization | **Done** on `fix/playback-stability-and-ops` (PR #4). |
 | 2 - Docker & process supervision | `Dockerfile` and `start.sh` **done** in the same PR; the `devDependencies` split in `package.json` is still to do. |
-| 3 - State model & reconnect identity | Ownership secret and takeover (CR-10) **done** ([details](CODE_REVIEW.md#robustness)); the `desired` / `reported` split and the persistence are open. |
+| 3 - State model & reconnect identity | Ownership secret and takeover (CR-10) and persistence (CR-31) **done** ([details](CODE_REVIEW.md#robustness)); the `desired` / `reported` split is open. |
 | 4 - Modernization & optional features | Open. |
 
 What was fixed and how it was verified (tests, a real `docker build` / `docker run`, a real browser) is recorded in [CODE_REVIEW.md](CODE_REVIEW.md#remediation). The file and line references below describe the code **before** the fixes (`c629a45`).
@@ -88,7 +88,7 @@ What was fixed and how it was verified (tests, a real `docker build` / `docker r
 ### Phase 3 — State Model & Reconnect Identity (protocol evolution)
 - Split `desired` vs `reported` state in `clients.service.js` and `protocol.js` with command revisions/acks while keeping legacy fields temporarily.
 - Add per-device ownership secret to safely reclaim an apparently-connected socket (CR-10 / SEC-R1). **Done.**
-- Atomic persistence of client assignments to disk.
+- Atomic persistence of client assignments to disk. **Done.**
 
 ### Phase 4 — Modernization & Optional Features
 - Migrate `client-webapp` and `admin-frontend` from CRA to Vite with HTTPS proxy and working `npm run dev`.

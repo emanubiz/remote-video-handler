@@ -42,9 +42,10 @@ COPY start.sh ./
 COPY --from=client-builder /app/server/static/client-webapp ./server/static/client-webapp
 COPY --from=admin-builder /app/server/static/admin-frontend ./server/static/admin-frontend
 
-# Mount points: videos (-v ./videos:/usr/src/app/server/static/videos)
-# and certificates (-v ./cert:/usr/src/app/cert)
-RUN mkdir -p server/static/videos cert && chmod +x start.sh
+# Mount points: videos (-v ./videos:/usr/src/app/server/static/videos),
+# certificates (-v ./cert:/usr/src/app/cert) and saved screen assignments
+# (-v ./data:/usr/src/app/data)
+RUN mkdir -p server/static/videos cert data && chmod +x start.sh
 
 # 3000/tcp: HTTPS (web apps, REST, Socket.IO) - 9000/udp: OSC bridge
 EXPOSE 3000 9000/udp

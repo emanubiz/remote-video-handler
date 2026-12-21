@@ -8,7 +8,7 @@ cp .env.example .env     # then edit only the lines you need
 
 - `.env` is loaded automatically on **Node.js 20.12 or later** (`process.loadEnvFile`); on older versions pass variables through the environment instead. In Docker the file is not copied into the image: use `docker run -e` or `--env-file`.
 - Variables already set in the environment take precedence over `.env`.
-- Empty values mean "use the default".
+- Empty values mean "use the default", except for `STATE_FILE` ([below](#persistence)).
 - Relative paths are resolved from the current working directory.
 - `.env` is ignored by git and by Docker: never commit it.
 
@@ -67,6 +67,16 @@ If either file is missing, a new self-signed pair is generated (CN `localhost`, 
 | `STATIC_DIR` | `server/static` | Folder holding the frontend builds `admin-frontend/` and `client-webapp/` (written by `npm run build:all`). |
 | `VIDEOS_DIR` | `$STATIC_DIR/videos` | Folder scanned for videos (`.mp4`, `.webm`, `.ogg`, `.mov`) and served at `/videos/`. |
 
+## Persistence
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `STATE_FILE` | `./data/state.json` | Where the screen assignments (id, nickname, video, opacity, play/pause) are saved, and read again when the server starts. **Set but empty** (`STATE_FILE=`): nothing is saved, and a restart forgets everything. The folder is created if missing. |
+
+- It must not be inside `STATIC_DIR` or `VIDEOS_DIR`, which are served over HTTP: the server refuses to start. The file holds the ids and the SHA-256 of the screens' secrets, never the secrets; it is readable by its owner only (mode `0600`, no effect on Windows).
+- Don't edit it while the server runs: it is overwritten. An unreadable file is renamed to `state.json.corrupt-<date>` and the server starts with no saved state.
+- Two servers must not share the same file: when starting both from the same folder, give each its own `STATE_FILE`.
+
 ## OSC bridge
 
 | Variable | Default | Description |
@@ -116,4 +126,6 @@ Not configurable today (candidates for the backlog):
 | Client reconnection: unlimited attempts, 1 s apart at first, up to 10 s | `client-webapp/src/App.js` |
 | Bridge reconnection: unlimited attempts, 3 s apart at first, up to 15 s | `bridge/osc-bridge.js` |
 | Admin opacity slider: at most one `setOpacity` every 40 ms per screen (25 per second), last value always sent | `admin-frontend/src/App.js` |
+| State file: at most one write every 500 ms | `services/state.store.js` |
+| Wait for the last save when the server is stopped: 3 s at most | `server.js` |
 | Certificate CN `localhost`, 365 days | `server.js` |

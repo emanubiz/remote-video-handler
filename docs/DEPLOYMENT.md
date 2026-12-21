@@ -29,6 +29,7 @@ docker run -d --name rvh --restart unless-stopped \
   -p 3000:3000 -p 9000:9000/udp \
   -v "$(pwd)/videos:/usr/src/app/server/static/videos" \
   -v "$(pwd)/cert:/usr/src/app/cert" \
+  -v "$(pwd)/data:/usr/src/app/data" \
   -e LOG_LEVEL=info \
   remote-video-handler
 
@@ -41,6 +42,7 @@ docker logs -f rvh
 | `-p 9000:9000/udp` | OSC (note `/udp`) |
 | `.../server/static/videos` | Your videos. Without it the list is empty. |
 | `.../cert` | Keeps the certificate between restarts, so devices don't have to accept a new one every time |
+| `.../data` | Keeps the screen assignments (`state.json`) when the container is **recreated**; a plain restart keeps them anyway. Mount the folder, not the single file: the file is replaced at every save. |
 
 Notes:
 
@@ -107,7 +109,8 @@ What remains possible for someone on the same network even with all of the above
 - OSC cues sent while the bridge is disconnected from the server are **dropped**, not replayed later: check the bridge log if a cue had no effect.
 - Keep the admin open in one tab only: several admins work, but each one sends its own commands.
 - Watch the server log for `WARN` lines (rejected commands, unknown videos or targets, refused origins, wrong admin tokens, dropped events).
-- Do **not** restart the server unless necessary: the screen assignments are in memory and would be lost (screens reconnect on their own, starting from the first video, paused).
+- Avoid restarting the server during playback: the assignments are saved (`data/state.json`) and the screens come back on their own with the same video, opacity and play/pause state, but playback restarts from the beginning of the file. After a crash or a power cut the changes of the last half second or so may be missing.
+- To start a new show from scratch, stop the server and delete `data/state.json`: the screens start again from the first video, paused.
 
 ### Known limits
 

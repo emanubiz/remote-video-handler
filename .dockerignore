@@ -9,6 +9,10 @@ server/static/client-webapp
 # Videos are mounted as a volume at runtime (see docs/DEPLOYMENT.md)
 server/static/videos
 
+# Persisted server state (STATE_FILE)
+data
+server/data
+
 # Certificates / keys: generated at first start or mounted as a volume
 cert
 **/*.pem
