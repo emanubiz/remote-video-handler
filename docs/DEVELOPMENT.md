@@ -135,10 +135,12 @@ Example: a `seek` command that moves every screen to a given second.
 npm test
 ```
 
-runs the two files in `server/test/` with the built-in Node test runner (no extra dependency).
+runs the files in `server/test/` (listed in the `test` script of `package.json`) with the built-in Node test runner (no extra dependency).
 
 **[`security.test.js`](../server/test/security.test.js).** Each suite starts the real server (and the OSC bridge) as child processes on free ports with a temporary certificate and videos folder, then behaves like a device on the network: there is one test per finding of the [security review](CODE_REVIEW.md#security-review), plus one that checks the zero-configuration behaviour is unchanged. When you fix a security bug, add its test there.
 
 **[`playback.test.js`](../server/test/playback.test.js).** Regression tests for the server and bridge fixes of the [remediation](CODE_REVIEW.md#remediation): a command addressed by nickname reaches the connected screen rather than an older disconnected record (with the fallback when none is connected), a video change with an unknown video returns no target, and the bridge drops an OSC cue received while it is disconnected.
+
+**[`reconnect.test.js`](../server/test/reconnect.test.js).** Identity of a reconnecting screen ([CR-10](CODE_REVIEW.md#cr-10)): takeover of a record held by a dead socket (simulated by a client that never answers `presenceCheck`), a live second window, wrong or missing secrets, screens without a secret, the races during the probe, and a check that secrets and hashes never reach the admins, the REST API or the log.
 
 There are no browser or UI tests yet (the CRA example tests were removed: they tested the CRA template, not this app), so nothing automated covers the playback logic of `client-webapp` or the dashboard. A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for the two React apps.

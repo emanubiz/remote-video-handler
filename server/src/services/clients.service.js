@@ -10,6 +10,7 @@
  * @module services/clients
  */
 
+const crypto = require('crypto');
 const config = require('../config');
 const videosService = require('./videos.service');
 const { STATUS, TARGET_ALL, VIDEO_CHANGE_COMMANDS } = require('../protocol');
@@ -38,6 +39,49 @@ const clients = new Map();
  * @type {Map<string, number>}
  */
 const disconnectedAt = new Map();
+
+/**
+ * SHA-256 of each screen's secret (clientId -> digest). Kept apart from
+ * {@link ClientState}, which is sent to the admins.
+ *
+ * @type {Map<string, Buffer>}
+ */
+const secretHashes = new Map();
+
+/**
+ * @param {string} secret
+ * @returns {Buffer} SHA-256 digest of the secret.
+ */
+const hashSecret = (secret) => crypto.createHash('sha256').update(secret).digest();
+
+/**
+ * @param {string} clientId
+ * @returns {boolean} `true` if the client is protected by a secret.
+ */
+const hasClientSecret = (clientId) => secretHashes.has(clientId);
+
+/**
+ * @param {string} clientId
+ * @param {string|null} secret - Secret presented by the screen.
+ * @returns {boolean} `true` if it is the secret stored for the client.
+ */
+const matchesClientSecret = (clientId, secret) => {
+    const stored = secretHashes.get(clientId);
+    return Boolean(stored && secret) && crypto.timingSafeEqual(stored, hashSecret(secret));
+};
+
+/**
+ * Protects a known client with a secret. A secret already stored is never
+ * replaced.
+ *
+ * @param {string} clientId
+ * @param {string|null} secret - Nothing is stored if `null`.
+ * @returns {void}
+ */
+const setClientSecret = (clientId, secret) => {
+    if (!secret || !clients.has(clientId) || secretHashes.has(clientId)) return;
+    secretHashes.set(clientId, hashSecret(secret));
+};
 
 /**
  * First video in alphabetical order, used as the default for new clients.
@@ -98,6 +142,7 @@ const makeRoomForNewClient = () => {
     if (oldestId === null) return false;
     clients.delete(oldestId);
     disconnectedAt.delete(oldestId);
+    secretHashes.delete(oldestId);
     log.warn(`Registro client pieno (${config.maxClients}): rimosso il client disconnesso da più tempo (${oldestId})`);
     return true;
 };
@@ -276,10 +321,12 @@ const isClientIdAlreadyConnected = (clientId) => {
 
 /**
  * @param {string} nickname
+ * @param {string} [exceptClientId] - Record to ignore (the one being reattached).
  * @returns {boolean} `true` if a connected client already uses this nickname.
  */
-function isNicknameInUse(nickname) {
-    return getClientsListForApi().some(client => client.nickname === nickname && client.status === STATUS.CONNECTED);
+function isNicknameInUse(nickname, exceptClientId) {
+    return getClientsListForApi().some(client => client.clientId !== exceptClientId
+        && client.nickname === nickname && client.status === STATUS.CONNECTED);
 }
 
 module.exports = {
@@ -292,4 +339,7 @@ module.exports = {
     disconnectClient,
     isClientIdAlreadyConnected,
     isNicknameInUse,
+    hasClientSecret,
+    matchesClientSecret,
+    setClientSecret,
 };

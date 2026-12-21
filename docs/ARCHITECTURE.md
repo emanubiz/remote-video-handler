@@ -74,8 +74,8 @@ sequenceDiagram
     C->>S: GET /api/videos
     S-->>C: VideoInfo[] (status "complete")
     C->>S: connect (Socket.IO)
-    C->>S: registerClient { suggestedId, nickname }
-    alt id missing, invalid or used by a connected client
+    C->>S: registerClient { suggestedId, nickname, clientSecret }
+    alt id missing, invalid, used by a live client or not owned
         S->>S: generate client-xxxxxxxxx
     end
     alt nickname used by a connected client
@@ -145,6 +145,8 @@ While the bridge is not connected to the server it **drops** the OSC commands it
 
 When a socket closes, the server marks the client `Disconnesso` and clears its `socketId`, keeping the record. When the screen reconnects with the same `suggestedId`, the record is reattached and the client receives `updateState` with the stored video, opacity and playback status: if that says `playing`, playback starts as soon as the video is loaded (from the beginning of the file). The screen then reports its catalog status again.
 
+A dropped network is noticed by the server only after up to about 45 s (ping interval + timeout), so a screen often comes back while its record is still *Connesso*. To get it back it presents its `clientSecret`; the server then asks the old socket for a sign of life (`presenceCheck`, 2 s). No answer: the record moves to the new socket with its video, opacity, playback status and nickname, and the old connection is closed. An answer means it is another open window of the same browser (windows share `localStorage`): it is left alone and the new one gets its own id. The rules are in [PROTOCOL.md](PROTOCOL.md#registerclient).
+
 Screens and the bridge retry the connection forever, with a growing delay (up to 10 s for screens, 15 s for the bridge).
 
 ## State kept by the server
@@ -189,8 +191,7 @@ Other state:
 - **No time synchronisation**: each screen executes a command when it arrives. Network latency, decoding and loading times differ, so screens start at slightly different moments and drift during long videos. Sprint B of the [roadmap](ROADMAP.md) addresses this.
 - **No persistence**: a server restart forgets every screen's assignment (screens re-register, but start again from the first video).
 - **Authentication is opt-in**: without `ADMIN_TOKEN` anyone on the network can open `/admin`; OSC is never authenticated (it can only be restricted by sender IP or bound to localhost). See [DEPLOYMENT.md](DEPLOYMENT.md#on-a-shared-network).
-- **Screens are not authenticated**: anyone on the network can register as a screen and download the videos; a device that knows a disconnected screen's id can take its place.
+- **Screens are not authenticated**: anyone on the network can register as a screen and download the videos. The id of a screen, though, can be reused only with its secret.
 - **Offline caching disabled**: the service worker is unregistered, so videos are streamed from the server (cached by the browser for 1 hour). The status shown as "Catalogo video" (field `videoDownloadStatus`) only means the video list was fetched.
-- **Reconnection race**: a screen that reconnects before the server notices its old connection dropped gets a new id (see CR-10 in [CODE_REVIEW.md](CODE_REVIEW.md)).
 - **Broadcast to every admin**: every state change sends the full client list to every admin socket (to every socket, screens included, when `ADMIN_TOKEN` is not set).
 - **Two processes, supervised only in Docker**: server and bridge are separate processes. The bridge reconnects to the server by itself, forever. In the Docker image `start.sh` stops the container when either process exits, so a restart policy brings both back; with `npm start` nothing stops or restarts the other one.

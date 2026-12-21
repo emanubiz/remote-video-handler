@@ -305,7 +305,7 @@ Every item must be testable **offline, headless and without a GPU**:
 <a id="g1"></a>
 ### G1 - A reconnecting client rejoins the current state
 
-- **Status:** [CR-11](CODE_REVIEW.md#cr-11), [CR-12](CODE_REVIEW.md#cr-12), [CR-13](CODE_REVIEW.md#cr-13) and [CR-14](CODE_REVIEW.md#cr-14) are **done** (see the [remediation](CODE_REVIEW.md#remediation)): the socket is no longer recreated, the catalog status always arrives, `playing` is reported only when confirmed, and a screen that comes back resumes playing. Left: [CR-10](CODE_REVIEW.md#cr-10) and the playback position.
+- **Status:** [CR-11](CODE_REVIEW.md#cr-11), [CR-12](CODE_REVIEW.md#cr-12), [CR-13](CODE_REVIEW.md#cr-13) and [CR-14](CODE_REVIEW.md#cr-14) are **done** (see the [remediation](CODE_REVIEW.md#remediation)): the socket is no longer recreated, the catalog status always arrives, `playing` is reported only when confirmed, and a screen that comes back resumes playing. [CR-10](CODE_REVIEW.md#cr-10) is **done** too, without waiting for A3 (see [robustness](CODE_REVIEW.md#robustness)): a per-screen secret and a takeover of dead sockets. Left: the playback position (needs B2) and the check in the harness (A4).
 - **Description:** on reconnection a client gets back its identity and the current state: video, **playback position** (from the shared clock), play/pause, effects. Includes the fixes for [CR-10](CODE_REVIEW.md#cr-10) (id take-over, ownership token), [CR-11](CODE_REVIEW.md#cr-11) (socket recreated on id change), [CR-12](CODE_REVIEW.md#cr-12), [CR-13](CODE_REVIEW.md#cr-13) (status reported only when confirmed) and [CR-14](CODE_REVIEW.md#cr-14) (paused after reconnection).
 - **Motivation:** Wi-Fi drops and page reloads are normal during a show.
 - **Dependencies:** A3; B2 for the position.
@@ -348,10 +348,11 @@ Ideas found during the code review, not in the original list.
 ### X1 - Security on shared networks (extra)
 
 - **Status:** the first part is **done** in the [security review](CODE_REVIEW.md#security-review): optional admin token (Socket.IO `auth` + REST header), admin room, OSC source IP allow-list, origin policy instead of CORS `*`, nickname length/uniqueness rules, bridge pinning the server certificate, tests for each rule (`npm test`).
-- **Description (what is left):** identity for the screens: a per-client secret issued at registration and required to reuse an id (closes SEC-R1 and makes the takeover in [CR-10](CODE_REVIEW.md#cr-10) safe); an optional "screen join code" so that only invited devices can register and fetch videos (SEC-R2); the certificate generated with the LAN addresses as subject alternative names and its fingerprint shown in the log/admin, to make a trusted install or a manual check practical (SEC-R3); authenticated OSC alternative for hostile networks, e.g. the VJ machine connecting over Socket.IO or a tunnel (SEC-R4); run the container as a non-root user (SEC-R6).
+  The per-screen secret required to reuse an id is **done** too, with [CR-10](CODE_REVIEW.md#cr-10): a socket that doesn't hold it can't take over the id (test).
+- **Description (what is left):** an optional "screen join code" so that only invited devices can register and fetch videos (SEC-R1, SEC-R2); the certificate generated with the LAN addresses as subject alternative names and its fingerprint shown in the log/admin, to make a trusted install or a manual check practical (SEC-R3); authenticated OSC alternative for hostile networks, e.g. the VJ machine connecting over Socket.IO or a tunnel (SEC-R4); run the container as a non-root user (SEC-R6).
 - **Motivation:** with the token the screens can no longer be driven by strangers, but on a shared network strangers can still pose as screens, fetch the videos and forge OSC source addresses.
-- **Dependencies:** G1 for the per-client secret (same reconnection code).
-- **Done when:** a socket that doesn't hold a screen's secret can't take over its id (test); with a join code set, registration and `/videos` are refused without it (test); the container runs as `node`.
+- **Dependencies:** none.
+- **Done when:** with a join code set, registration and `/videos` are refused without it (test); the container runs as `node`.
 - **Size:** M
 
 <a id="x2"></a>

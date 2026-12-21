@@ -24,21 +24,30 @@ const log = require('../utils/logger').createLogger('SOCKET');
 /** @typedef {import('socket.io').Server} IoServer */
 /** @typedef {import('socket.io').Socket} IoSocket */
 
+/** How long the socket holding an id has to answer `presenceCheck`. */
+const PRESENCE_TIMEOUT_MS = 2000;
+
+/** Probes one registration may make before it settles for a new id. */
+const MAX_PRESENCE_PROBES = 3;
+
 /**
  * Wraps a handler so that an exception can never crash the process
  * (in Socket.IO a throw inside a listener becomes an uncaught exception).
+ * A rejected promise returned by the handler is caught too.
  *
  * @template {any[]} A
  * @param {string} event - Event name, for the log.
  * @param {IoSocket} socket - Socket the event came from, for the log.
- * @param {(...args: A) => void} handler - The actual handler.
+ * @param {(...args: A) => void|Promise<void>} handler - The actual handler.
  * @returns {(...args: A) => void} The guarded handler.
  */
 const safe = (event, socket, handler) => (...args) => {
+    const report = (err) => log.error(`Errore nell'handler "${event}" (socket ${socket.id}):`, err);
     try {
-        handler(...args);
+        const result = handler(...args);
+        if (result) result.catch(report);
     } catch (err) {
-        log.error(`Errore nell'handler "${event}" (socket ${socket.id}):`, err);
+        report(err);
     }
 };
 
@@ -63,6 +72,16 @@ const broadcastClientList = (io) => {
 const generateClientId = () => `client-${crypto.randomBytes(9).toString('base64url')}`;
 
 /**
+ * Asks a socket whether its page is still there.
+ *
+ * @param {IoSocket} target
+ * @returns {Promise<boolean>} `true` if it acknowledged `presenceCheck` in time.
+ */
+const probePresence = (target) => new Promise((resolve) => {
+    target.timeout(PRESENCE_TIMEOUT_MS).emit('presenceCheck', (err) => resolve(!err));
+});
+
+/**
  * Registers all event handlers on a new socket.
  *
  * Client -> server events handled here:
@@ -74,7 +93,7 @@ const generateClientId = () => `client-${crypto.randomBytes(9).toString('base64u
  * - `disconnect` (built-in)
  *
  * Server -> client events emitted: `videoCommand`, `nicknameUpdated`,
- * `clientListUpdate`, `videoListUpdate`.
+ * `clientListUpdate`, `videoListUpdate`, `presenceCheck` (with acknowledgement).
  *
  * @param {IoServer} io - Socket.IO server (for broadcasts).
  * @param {IoSocket} socket - The newly connected socket.
@@ -114,49 +133,120 @@ module.exports = (io, socket) => {
     /**
      * `registerClient` - a screen announces itself.
      *
-     * Reuses `suggestedId` unless it is missing/invalid or bound to another
-     * connected socket; adds a random suffix to a nickname already in use
-     * (and tells the client with `nicknameUpdated`). Answers with a
-     * `videoCommand` of type `updateState` carrying the full state.
+     * Reuses `suggestedId` unless it is missing/invalid, protected by a secret
+     * that `clientSecret` doesn't match, or held by a live socket; adds a
+     * random suffix to a nickname already in use (and tells the client with
+     * `nicknameUpdated`). Answers with a `videoCommand` of type `updateState`
+     * carrying the full state.
+     *
+     * With the right secret, an id still bound to another socket is probed with
+     * `presenceCheck`: if there is no answer in time the record is taken over
+     * and the old socket closed. Only this case is asynchronous.
      *
      * A socket can register one client only: further `registerClient`
      * events on the same socket are ignored (each would otherwise create a
      * record that stays "connected" forever).
      *
      * @example
-     * socket.emit('registerClient', { suggestedId: localStorage.getItem('clientId'), nickname: 'Schermo 1' });
+     * socket.emit('registerClient', { suggestedId: localStorage.getItem('clientId'), nickname: 'Schermo 1', clientSecret });
      */
     socket.on('registerClient', safe('registerClient', socket, (payload) => {
         if (socket.data.clientId) {
             log.warn(`registerClient ignorato da ${socket.id}: il socket è già registrato come ${socket.data.clientId}`);
-            return;
+            return undefined;
+        }
+        if (socket.data.registering) {
+            log.warn(`registerClient ignorato da ${socket.id}: registrazione già in corso`);
+            return undefined;
         }
         const result = protocol.validateRegisterClient(payload);
         if (!result.ok) {
             log.warn(`registerClient ignorato da ${socket.id}: ${result.error}`);
-            return;
+            return undefined;
         }
-        const { suggestedId, nickname } = result.value;
+        const { clientId, holder } = resolveClientId(result.value);
+        if (!holder) return completeRegistration(result.value, clientId);
 
-        let clientIdToRegister = suggestedId;
-        let finalNickname = nickname;
+        socket.data.registering = true;
+        return registerAfterProbe(result.value, holder).finally(() => { socket.data.registering = false; });
+    }));
 
-        // Missing/invalid id, or id already bound to a connected socket: generate a new one.
-        if (!suggestedId || clientsService.isClientIdAlreadyConnected(suggestedId)) {
-            clientIdToRegister = generateClientId();
+    /**
+     * Which id a registration can have right now. A record protected by a secret
+     * is given only to who presents it; an unprotected one is reattached only
+     * while disconnected.
+     *
+     * @param {import('../protocol').RegisterClientPayload} request - Validated payload.
+     * @returns {{ clientId: string|null, holder?: IoSocket }} `clientId` is
+     *   `null` if a new id is needed. With `holder`, the record is bound to that
+     *   other socket, which may or may not be alive.
+     */
+    function resolveClientId({ suggestedId, clientSecret }) {
+        if (!suggestedId) return { clientId: null };
+        const record = clientsService.getClientById(suggestedId);
+        if (!record) return { clientId: suggestedId };
+        const isProtected = clientsService.hasClientSecret(suggestedId);
+        if (isProtected && !clientsService.matchesClientSecret(suggestedId, clientSecret)) return { clientId: null };
+        if (!clientsService.isClientIdAlreadyConnected(suggestedId)) return { clientId: suggestedId };
+        if (!isProtected) return { clientId: null };
+        // No holder if its socket is already gone: the record is free to take.
+        return { clientId: suggestedId, holder: io.sockets.sockets.get(record.socketId) };
+    }
+
+    /**
+     * Registration of an id held by another socket: probes it, then reads the
+     * record again, as it may have changed in the meantime.
+     *
+     * @param {import('../protocol').RegisterClientPayload} request - Validated payload.
+     * @param {IoSocket} holder - Socket currently bound to the record.
+     * @returns {Promise<void>}
+     */
+    async function registerAfterProbe(request, holder) {
+        let probed = holder;
+        for (let probes = 1; ; probes++) {
+            const alive = await probePresence(probed);
+            // This socket left while waiting: register nothing.
+            if (!socket.connected) return undefined;
+            const { clientId, holder: current } = resolveClientId(request);
+            // No other socket holds it (any more): reattach, or new id.
+            if (!current) return completeRegistration(request, clientId);
+            if (current === probed) return completeRegistration(request, alive ? null : clientId);
+            if (probes >= MAX_PRESENCE_PROBES) return completeRegistration(request, null);
+            probed = current;
+        }
+    }
+
+    /**
+     * Binds this socket to a client record and sends it its state. A record
+     * still marked connected is taken over from its unresponsive socket.
+     *
+     * @param {import('../protocol').RegisterClientPayload} request - Validated payload.
+     * @param {string|null} clientId - Id to use, or `null` to generate one.
+     * @returns {void}
+     */
+    function completeRegistration({ suggestedId, nickname, clientSecret }, clientId) {
+        const clientIdToRegister = clientId || generateClientId();
+        if (!clientId) {
             if (suggestedId) {
-                log.warn(`ID suggerito "${suggestedId}" già in uso da un client connesso. Generato nuovo ID: ${clientIdToRegister}`);
+                log.warn(`ID suggerito "${suggestedId}" non disponibile (in uso o segreto non valido). Generato nuovo ID: ${clientIdToRegister}`);
             } else {
                 log.info(`Nuovo client senza ID salvato. Generato ID: ${clientIdToRegister}`);
             }
         }
 
-        // Nickname already used by a connected client: add a random suffix.
-        if (clientsService.isNicknameInUse(finalNickname)) {
-            const originalNickname = finalNickname;
+        const takenOver = clientsService.isClientIdAlreadyConnected(clientIdToRegister)
+            ? clientsService.getClientById(clientIdToRegister)
+            : null;
+        const oldSocket = takenOver ? io.sockets.sockets.get(takenOver.socketId) : undefined;
+        // A takeover keeps the nickname of the record.
+        const wantedNickname = takenOver ? takenOver.nickname : nickname;
+        let finalNickname = wantedNickname;
+
+        // Nickname already used by another connected client: add a random suffix.
+        if (clientsService.isNicknameInUse(finalNickname, clientIdToRegister)) {
             const suffix = `-${Math.floor(Math.random() * 1000)}`;
             finalNickname = `${finalNickname.slice(0, protocol.MAX_LENGTH.nickname - suffix.length)}${suffix}`;
-            log.warn(`Nickname "${originalNickname}" già in uso. Nuovo nickname: ${finalNickname}`);
+            log.warn(`Nickname "${wantedNickname}" già in uso. Nuovo nickname: ${finalNickname}`);
         }
 
         const clientCurrentState = clientsService.registerClient(clientIdToRegister, socket.id, finalNickname);
@@ -167,7 +257,15 @@ module.exports = (io, socket) => {
             socket.disconnect(true);
             return;
         }
+        clientsService.setClientSecret(clientIdToRegister, clientSecret);
         socket.data.clientId = clientIdToRegister;
+        // Closed only after the record moved, so its `disconnect` finds nothing.
+        // A transport close (not `disconnect(true)`) lets a page that is just
+        // slow reconnect by itself.
+        if (oldSocket) {
+            log.warn(`Client ${clientIdToRegister}: il socket ${oldSocket.id} non risponde, sostituito da ${socket.id}`);
+            oldSocket.conn.close(true);
+        }
         if (finalNickname !== nickname) socket.emit('nicknameUpdated', finalNickname);
         broadcastClientList(io);
 
@@ -183,7 +281,7 @@ module.exports = (io, socket) => {
             clientVideoStatus: clientCurrentState.clientVideoStatus
         });
         log.info(`Inviato stato iniziale a ${clientIdToRegister} (${finalNickname}). Video: ${clientCurrentState.currentVideoFilename || 'Nessuno'}`);
-    }));
+    }
 
     /**
      * `clientStatusUpdate` - a screen reports what it is actually doing.

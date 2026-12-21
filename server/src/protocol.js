@@ -80,6 +80,8 @@
  * @typedef {object} RegisterClientPayload
  * @property {string|null} suggestedId - Id saved by the client, or `null` on first start.
  * @property {string} nickname - Nickname typed by the user.
+ * @property {string|null} [clientSecret] - Random secret the screen keeps to
+ *   prove it owns its id; `null` for screens that don't send one.
  */
 
 /**
@@ -137,6 +139,9 @@ const STATUS = Object.freeze({ CONNECTED: 'Connesso', DISCONNECTED: 'Disconnesso
  * as `__proto__` or `constructor` out of every id-keyed structure.
  */
 const CLIENT_ID_PATTERN = /^client-[A-Za-z0-9_-]{1,56}$/;
+
+/** Accepted shape of a screen's `clientSecret` (url-safe characters). */
+const CLIENT_SECRET_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 
 /** Playback statuses a client may report. @type {ReadonlyArray<ClientVideoStatus>} */
 const CLIENT_VIDEO_STATUSES = Object.freeze(['playing', 'paused', 'ended', 'unknown']);
@@ -252,24 +257,27 @@ function isValidClientId(value) {
  * Validates a `registerClient` payload.
  *
  * An invalid or missing `suggestedId` is not an error: it is normalised to
- * `null` and the server generates a new id, as it always did. The nickname
- * is cleaned with {@link normalizeNickname} (max 64 characters).
+ * `null` and the server generates a new id, as it always did. A missing or
+ * malformed `clientSecret` is normalised to `null` too. The nickname is
+ * cleaned with {@link normalizeNickname} (max 64 characters).
  *
  * @param {unknown} payload - Raw payload received from the socket.
  * @returns {ValidationResult<RegisterClientPayload>} The normalised payload or an error.
  * @example
  * validateRegisterClient({ suggestedId: null, nickname: 'Schermo 1' });
- * // => { ok: true, value: { suggestedId: null, nickname: 'Schermo 1' } }
+ * // => { ok: true, value: { suggestedId: null, nickname: 'Schermo 1', clientSecret: null } }
  */
 function validateRegisterClient(payload) {
     if (!isPlainObject(payload)) return { ok: false, error: 'payload must be an object' };
     const nickname = normalizeNickname(payload.nickname);
     if (nickname === null) return { ok: false, error: 'nickname must be a non-empty string' };
+    const secret = payload.clientSecret;
     return {
         ok: true,
         value: {
             suggestedId: isValidClientId(payload.suggestedId) ? payload.suggestedId : null,
             nickname,
+            clientSecret: typeof secret === 'string' && CLIENT_SECRET_PATTERN.test(secret) ? secret : null,
         },
     };
 }

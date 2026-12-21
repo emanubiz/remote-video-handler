@@ -4,7 +4,9 @@
  *
  * Lifecycle:
  * 1. First start: the user types a nickname (saved in localStorage).
- * 2. The app connects and sends `registerClient { suggestedId, nickname }`.
+ * 2. The app connects and sends `registerClient { suggestedId, nickname, clientSecret }`.
+ *    The secret (random, kept in localStorage) proves it owns its id; the app
+ *    answers the server's `presenceCheck` to show it is still alive.
  * 3. The server answers `videoCommand { command: 'updateState', ... }`
  *    with the assigned id/nickname and the state to apply.
  * 4. Later `videoCommand`s (play, pause, changeVideo, changeVideoAndPlay,
@@ -23,6 +25,23 @@ import './App.css';
  * @type {string}
  */
 const SERVER_URL = window.location.origin;
+
+/**
+ * The secret that lets this screen reclaim its id after a network drop.
+ * Created once and kept in localStorage.
+ *
+ * @returns {string} 32 random bytes, base64url.
+ */
+function getClientSecret() {
+    let secret = localStorage.getItem('clientSecret');
+    if (!secret) {
+        const bytes = window.crypto.getRandomValues(new Uint8Array(32));
+        secret = window.btoa(String.fromCharCode(...bytes))
+            .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        localStorage.setItem('clientSecret', secret);
+    }
+    return secret;
+}
 
 /**
  * @typedef {object} VideoCommand
@@ -197,6 +216,7 @@ function App() {
             socket.emit('registerClient', {
                 suggestedId: clientIdRef.current,
                 nickname: nicknameRef.current,
+                clientSecret: getClientSecret(),
             });
         });
 
@@ -208,6 +228,12 @@ function App() {
         socket.on('disconnect', (reason) => {
             console.log(`[CLIENT] Disconnesso dal server Socket.IO. Motivo: ${reason}`);
             setStatus('Disconnesso');
+        });
+
+        // The server asks whether this window is alive before handing its id to
+        // another socket that presents the same secret.
+        socket.on('presenceCheck', (ack) => {
+            if (typeof ack === 'function') ack();
         });
 
         socket.on('nicknameUpdated', (newNickname) => {

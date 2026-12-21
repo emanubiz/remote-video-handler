@@ -54,7 +54,6 @@ Sorted by priority. "Backlog" points to the item that would solve it. The issues
 
 | ID | Prio | Area | Problem | Suggested fix | Backlog |
 |----|------|------|---------|---------------|---------|
-| <a id="cr-10"></a>CR-10 | P1 | server | **Reconnection race.** If a screen reconnects before the server notices its old socket dropped (up to ~45 s: ping interval + timeout), its `suggestedId` is "already connected", so it gets a **new id**; the old record stays *Connesso* until the timeout and the screen loses its assignment. Common with flaky Wi-Fi. | Let a new socket with the same id take over (disconnect the old one), ideally proving ownership with a per-client secret stored with the id. | [G1](BACKLOG.md#g1) |
 | CR-26 | P2 | deps | `npm audit`: 91 findings left (3 critical, 31 high), **all in the CRA build toolchain** (`react-scripts`, webpack-dev-server, jest...). The runtime packages were patched in [SEC-05](#sec-05). The toolchain is not loaded by the server, but it is installed in the Docker runtime image (CR-34). | They go away with the Vite migration and the dependency split. Don't `npm audit fix --force` (it replaces `react-scripts` with a broken version). | [A1](BACKLOG.md#a1), [X2](BACKLOG.md#x2) |
 | CR-27 | P2 | server | **Target state and reported state share the same fields** (`currentVideo*`, `opacity`, `clientVideoStatus`): the admin sees whichever arrived last, so a command is shown as applied before the screen confirms it. Since the [remediation](#remediation) a screen reports only the fields that changed, so a report no longer puts stale values back over a pending command. | Split `desired` and `reported` state; show both in the admin. | [G1](BACKLOG.md#g1), [F2](BACKLOG.md#f2) |
 | CR-28 | P2 | client | Commands that arrive while a video is loading rely on one flag (`shouldAutoplayAfterLoad`) and on `<video key>` remounting. The [remediation](#remediation) made every command set the flag consistently (same-video commands and `updateState` included), but there is still no command queue or explicit state machine. | Small state machine for loading/playing. | [B2](BACKLOG.md#b2) |
@@ -127,7 +126,7 @@ Things this review did **not** solve, with the reason. None of them lets a stran
 
 | ID | Prio | Risk | Why it is still there / what to do |
 |----|------|------|-------------------------------------|
-| <a id="sec-r1"></a>SEC-R1 | P2 | **Screens are not authenticated.** Anyone on the network can register as a screen: fake screens appear in the admin (up to `MAX_CLIENTS`), and a device that knows the id of a **disconnected** screen can take its place and its nickname. With the token set, ids are no longer sent to non-admins, so they would have to be read from the screen's own overlay. A fake screen can also take the **nickname** of a screen that is offline at that moment: when the real one comes back it gets a `-NNN` suffix, and commands addressed by nickname (OSC `/command/setTarget`) reach the impostor. Nickname uniqueness is checked against connected screens only, on purpose: a device that lost its id must be able to reuse its old name. | Needs a per-client secret and a change of the registration protocol (and the reconnection logic of CR-10): [backlog X1](BACKLOG.md#x1). A fake screen receives commands but can't send any. |
+| <a id="sec-r1"></a>SEC-R1 | P2 | **Screens are not authenticated.** Anyone on the network can register as a screen: fake screens appear in the admin (up to `MAX_CLIENTS`). *Done with [CR-10](#cr-10):* knowing the id of a disconnected screen is no longer enough to take its place, the screen's secret is needed too (screens that send no secret are not protected). A fake screen can still take the **nickname** of a screen that is offline at that moment: when the real one comes back it gets a `-NNN` suffix, and commands addressed by nickname (OSC `/command/setTarget`) reach the impostor. Nickname uniqueness is checked against connected screens only, on purpose: a device that lost its id must be able to reuse its old name. | What is left needs a "join code" for the screens: [backlog X1](BACKLOG.md#x1). A fake screen receives commands but can't send any. |
 | <a id="sec-r2"></a>SEC-R2 | P2 | **Videos and the video list are public** on the network (`/videos/*`, `/api/videos`): screens need them without credentials. | By design. Don't put confidential material in the videos folder on a shared network. A "join code" for screens is in [backlog X1](BACKLOG.md#x1). |
 | <a id="sec-r3"></a>SEC-R3 | P2 | **Self-signed certificate.** Every device has to click through a browser warning, so on a shared Wi-Fi a device can't tell the real server from an impostor (ARP/DNS spoofing): an impostor could show its own content on the screens that connect to it, or capture the admin token typed into a fake dashboard. | Can't be fixed in code. Use a certificate the devices trust (mkcert: [DEPLOYMENT.md](DEPLOYMENT.md#https-and-certificates)); accept the warnings before the venue fills up; a warning that comes back during the show is a red flag. |
 | <a id="sec-r4"></a>SEC-R4 | P2 | **OSC has no authentication**, and a UDP sender address can be forged by a device on the same network: `OSC_ALLOWED_SOURCES` stops mistakes and casual attempts, not a determined attacker. | Protocol limit. Use `OSC_LISTEN_HOST=127.0.0.1` (VJ software on the server machine), a firewall rule, or a dedicated/wired link for the VJ machine. |
@@ -220,7 +219,7 @@ On the machine that reviewed the PR (Windows 11, Node 26.12, Docker Desktop 29.9
 
 ### Left open
 
-Besides the [open issues](#open-issues) above (CR-10 is the remaining P1) and Phases 2-4 of the plan, the review of this pass noted:
+Besides the [open issues](#open-issues) above (CR-10, the last P1, was fixed later: [robustness](#robustness)) and Phases 2-4 of the plan, the review of this pass noted:
 
 - `playback.test.js` does not wait for the bridge to reconnect before asserting that no cue was replayed (see above), and no automated test covers the two React apps (CR-44).
 - A screen in a hidden tab does not report playback changes (`document.hidden`), so the admin can show an old playback status for it.
@@ -228,3 +227,25 @@ Besides the [open issues](#open-issues) above (CR-10 is the remaining P1) and Ph
 - A screen fetches the video list once per page load: after a failed fetch (*Catalogo video: ERROR*) it has to be reloaded.
 - A bridge refused by the server (`ADMIN_AUTH_*`) stays alive without reconnecting, so the container supervision does not notice it.
 - Outside Docker (`npm start`) nothing stops or restarts the other process when one of the two dies.
+
+---
+
+<a id="robustness"></a>
+## Robustness
+
+Fourth pass, on the branch `feat/reconnect-identity-and-persistence`: the issues that can lose the screen assignments during a show ([G1](BACKLOG.md#g1), [G2](BACKLOG.md#g2)).
+
+| ID | Prio | Area | Problem | Fix |
+|----|------|------|---------|-----|
+| <a id="cr-10"></a>CR-10 | P1 | server, client | **Reconnection race.** A screen that reconnected before the server noticed its old socket had dropped (up to ~45 s: ping interval + timeout) got a **new id** and lost its assignment; the old record stayed *Connesso* until the timeout. | Each screen keeps a random secret and sends it with `registerClient`; the server stores only its SHA-256. With the right secret, a record still bound to another socket is taken over if that socket does not answer `presenceCheck` within 2 s. A socket that answers is a second window of the same browser: it keeps the record and the new one gets its own id, as before. A protected id is refused without its secret, even while disconnected (part of [SEC-R1](#sec-r1)). |
+
+### Changes for existing setups (robustness)
+
+- Screens already registered keep their id: the secret is stored the first time they reattach. No action needed, except reloading the pages after the update.
+- Custom screens that send no `clientSecret` work as before, race included. To benefit from the fix they must send a stable secret **and** answer `presenceCheck` by calling its acknowledgement ([PROTOCOL.md](PROTOCOL.md#presencecheck)).
+
+### Verification (robustness)
+
+- `npm test` (Windows 11, Node 24): 37 tests, **36 passed, 1 skipped** (the key file mode, POSIX only). 11 are new, in [`reconnect.test.js`](../server/test/reconnect.test.js), against a real server process.
+- `npm run client:build`: OK.
+- **Not verified:** the takeover with the real client page in a browser, and with a real network drop on a phone or tablet. The tests simulate the dead socket with a client that does not answer.
