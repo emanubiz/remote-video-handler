@@ -91,7 +91,7 @@ What was fixed and how it was verified (tests, a real `docker build` / `docker r
 - Atomic persistence of client assignments to disk. **Done.**
 
 ### Phase 4 — Modernization & Optional Features
-- Migrate `client-webapp` and `admin-frontend` from CRA to Vite with HTTPS proxy and working `npm run dev`.
+- Migrate `client-webapp` and `admin-frontend` from CRA to Vite with HTTPS proxy and working `npm run dev`. **Done** ([details](CODE_REVIEW.md#vite)), together with the dependency split of Phase 2.
 - Async cached `videos.service.js` (`fs.watch`), reduce broadcast payloads / OSC log volume.
 - Optional shared-clock time synchronization between screens.
 - Optional real offline video caching via service worker.

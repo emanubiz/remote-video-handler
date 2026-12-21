@@ -1,7 +1,8 @@
 # Dependencies
 node_modules/
 
-# Frontend builds (CRA output and the copies served by Express)
+# Frontend builds (Vite output, served by Express; the build/ folders are
+# leftovers of the former CRA builds)
 admin-frontend/build/
 client-webapp/build/
 server/static/admin-frontend/

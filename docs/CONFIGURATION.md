@@ -101,15 +101,17 @@ Used only by `npm run osc:test`.
 
 ## Frontends
 
-The React apps are configured at **build time** by Create React App.
+The React apps are built by Vite. The settings shared by both are in `vite.shared.mjs`; each app has a small `vite.config.mjs`. Nothing here needs to be changed for normal use.
 
 | Variable / setting | Where | Default | Description |
 |--------------------|-------|---------|-------------|
-| `REACT_APP_SERVER_URL` | environment when running `npm run dev:admin` | `https://localhost:3000` in development, page origin in production | Server the admin dashboard talks to. |
-| `homepage` | `client-webapp/package.json` | `/client` | Base path of the client build. Must match the `/client` route of the server. |
-| `homepage` | `admin-frontend/package.json` | `/admin` | Base path of the admin build. |
+| `DEV_SERVER_URL` | shell environment (not `.env`) when running `npm run dev`, `dev:client` or `dev:admin` | `https://localhost:3000` | Server the Vite dev servers forward `/api`, `/videos` and `/socket.io` to. Not used by the builds. It replaces `REACT_APP_SERVER_URL`. |
+| `base` | `client-webapp/vite.config.mjs` | `/client/` | Base path of the client build. Must match the `/client` route of the server. |
+| `base` | `admin-frontend/vite.config.mjs` | `/admin/` | Base path of the admin build. |
+| `port` | the two `vite.config.mjs` | `5173` client, `5174` admin | Ports of the dev servers. |
+| `BROWSER_TARGETS` | `vite.shared.mjs` | Chrome 64, Edge 79, Firefox 67, Safari 12 | Oldest browsers the builds are compiled for. |
 
-The client webapp always talks to the server that served it (`window.location.origin`).
+Both apps always talk to the server that served the page (`window.location.origin`).
 
 ## Fixed values
 
@@ -123,9 +125,9 @@ Not configurable today (candidates for the backlog):
 | Content Security Policy and other security headers | `security.js` |
 | Wrong admin tokens tolerated per IP (10 per minute) | `security.js` |
 | Maximum lengths (nickname 64, target 128, video id 255, error 500) | `protocol.js` |
-| Client reconnection: unlimited attempts, 1 s apart at first, up to 10 s | `client-webapp/src/App.js` |
+| Client reconnection: unlimited attempts, 1 s apart at first, up to 10 s | `client-webapp/src/App.jsx` |
 | Bridge reconnection: unlimited attempts, 3 s apart at first, up to 15 s | `bridge/osc-bridge.js` |
-| Admin opacity slider: at most one `setOpacity` every 40 ms per screen (25 per second), last value always sent | `admin-frontend/src/App.js` |
+| Admin opacity slider: at most one `setOpacity` every 40 ms per screen (25 per second), last value always sent | `admin-frontend/src/App.jsx` |
 | State file: at most one write every 500 ms | `services/state.store.js` |
 | Wait for the last save when the server is stopped: 3 s at most | `server.js` |
 | Certificate CN `localhost`, 365 days | `server.js` |

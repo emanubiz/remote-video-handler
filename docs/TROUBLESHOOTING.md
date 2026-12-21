@@ -106,7 +106,7 @@ These apply only if you configured the options in [CONFIGURATION.md](CONFIGURATI
 | Admin shows no videos | The folder is empty or files have an unsupported extension. |
 | `/admin` or `/client` shows an `ENOENT ... index.html` error or a blank page | Frontends not built: run `npm run build:all` (or `npm start`). |
 | Server exits with `EADDRINUSE` | Port 3000 (or `PORT`) is in use: stop the other process or change `PORT`. |
-| `npm run dev` stops with "Something is already running on port 3000" | Known: see [DEVELOPMENT.md](DEVELOPMENT.md#frontend-development). |
+| `npm run dev`: "Port 5173 is already in use" (or 5174) | Another dev server is still running: stop it. The ports are fixed on purpose. |
 | Docker: `start.sh: not found` or `/bin/sh^M` | `start.sh` has CRLF line endings: re-checkout with the `.gitattributes` in place, or convert it to LF. |
 | Server exits with `STATE_FILE (...) è dentro ...` | The state file would be downloadable: move it out of `STATIC_DIR` / `VIDEOS_DIR`. |
 | Log: `File di stato ...: rinominato in ...corrupt-...` | The saved state was unusable: the server started without it and set the file aside. Assign the videos again; the renamed file can be deleted. |

@@ -13,7 +13,7 @@ npm run start:bridge # OSC bridge (second terminal), optional
 
 Open `https://localhost:3000/admin` and `https://localhost:3000/client` and accept the certificate warning once.
 
-Requirements: Node.js 18+ (`.env` files need 20.12+), npm.
+Requirements: Node.js 20.19+ or 22.12+ (needed by Vite), npm.
 
 ### Scripts
 
@@ -24,25 +24,30 @@ Requirements: Node.js 18+ (`.env` files need 20.12+), npm.
 | `npm run dev:server` | Server with nodemon |
 | `npm run start:bridge` | OSC bridge only |
 | `npm run osc:test` | Sends test OSC messages to the bridge |
-| `npm test` | Security and playback regression tests (starts throwaway servers and bridges on free ports, about 20 s) |
-| `npm run build:all` | Cleans `server/static/{client-webapp,admin-frontend}`, builds both apps and copies them there |
-| `npm run client:build` / `admin:build` | Builds one app and copies it |
-| `npm run dev:client` / `dev:admin` | CRA dev servers (see below) |
-| `npm run dev` | Server + both CRA dev servers. **Currently fails**: see below |
+| `npm test` | Automated tests (start throwaway servers and bridges on free ports, about 45 s) |
+| `npm run build:all` | Builds both apps into `server/static/{client-webapp,admin-frontend}`, replacing the previous builds |
+| `npm run client:build` / `admin:build` | Builds one app |
+| `npm run dev:client` / `dev:admin` | Vite dev server of one app, with hot reload (the server must be running) |
+| `npm run dev` | Server (nodemon) + both Vite dev servers. The OSC bridge is not included |
 
 ### Frontend development
 
-The CRA dev servers default to port 3000, which the HTTPS server already uses: started together (`npm run dev`) they stop with *"Something is already running on port 3000"*. Until the move to Vite ([backlog A1](BACKLOG.md#a1)), use one of these:
+`npm run dev`, then open:
 
-- **Simplest:** edit, then `npm run admin:build` / `npm run client:build` and reload the page served by the server.
-- **Admin with hot reload:** start the server, then in another terminal give CRA a different port (PowerShell):
+| Page | URL |
+|------|-----|
+| Client | `http://localhost:5173/client/` |
+| Admin | `http://localhost:5174/admin/` |
 
-  ```powershell
-  $env:PORT=3002; npm run dev:admin
-  ```
+The two dev servers forward `/api`, `/videos` and `/socket.io` to `https://localhost:3000`, accepting its self-signed certificate, so the pages work as if the server had served them and there is no warning to accept. If the server uses another port or machine, set `DEV_SERVER_URL` in the shell (it is not read from `.env`), for example in PowerShell:
 
-  The dev admin talks to `https://localhost:3000` (`REACT_APP_SERVER_URL` to change it). Open `https://localhost:3000` once in the same browser to accept the certificate, otherwise the connection fails silently. Pages on `localhost` are always allowed by the server; if you open the dev admin from another machine, add its origin to `ALLOWED_ORIGINS`.
-- **Client with hot reload:** not supported. The client connects to its own origin (`window.location.origin`), which in dev is the CRA server, not the Socket.IO server. Use the build.
+```powershell
+$env:DEV_SERVER_URL='https://localhost:3100'; npm run dev:admin
+```
+
+The dev servers listen on this machine only. To try a change on a phone or tablet, run `npm run build:all` and open the page from the HTTPS server.
+
+The builds target Chrome 64, Edge 79, Firefox 67 and Safari 12 (`vite.shared.mjs`). Vite converts the **syntax** only and adds no polyfills: before using a recent browser API, check that those versions have it.
 
 ## Folder structure
 
@@ -69,15 +74,18 @@ remote-video-handler/
 │   │   └── osc-sender.js     # OSC test sender (npm run osc:test)
 │   ├── test/
 │   │   ├── security.test.js  # security regression tests (npm test)
-│   │   └── playback.test.js  # playback and OSC bridge regression tests (npm test)
+│   │   └── ...               # playback, reconnect, persistence, frontend (see Testing)
 │   └── static/
 │       ├── videos/           # your videos (git-ignored, folder kept with .gitkeep)
 │       ├── client-webapp/    # client build (generated)
 │       └── admin-frontend/   # admin build (generated)
-├── client-webapp/            # React app for the screens (CRA, homepage /client)
-│   └── src/  App.js, App.css, index.js, service-worker.js, serviceWorkerRegistration.js
-└── admin-frontend/           # React admin dashboard (CRA, homepage /admin)
-    └── src/  App.js, App.css, index.js
+├── vite.shared.mjs           # Vite configuration shared by the two apps
+├── client-webapp/            # React app for the screens (served at /client)
+│   ├── index.html, vite.config.mjs, public/
+│   └── src/  App.jsx, App.css, index.jsx, serviceWorkerRegistration.js
+└── admin-frontend/           # React admin dashboard (served at /admin)
+    ├── index.html, vite.config.mjs, public/
+    └── src/  App.jsx, App.css, index.jsx
 ```
 
 ## Conventions
@@ -117,10 +125,10 @@ Example: a `seek` command that moves every screen to a given second.
    - extend the signature if the command needs new data.
 3. **Socket handler** (`server/src/sockets/client.socket.js`)
    - pass the new field from `result.value` to `handleAdminCommand()` and add it to the `videoCommand` payload sent to each client.
-4. **Client** (`client-webapp/src/App.js`)
+4. **Client** (`client-webapp/src/App.jsx`)
    - add a `case 'seek':` to the `switch (command)` of the `videoCommand` listener, e.g. `videoRef.current.currentTime = time`;
    - report the result with `emitStatusUpdate({...})` if the state changes (only the changed fields; update the matching ref first).
-5. **Admin** (`admin-frontend/src/App.js`)
+5. **Admin** (`admin-frontend/src/App.jsx`)
    - add the control (button, input) and call `sendCommand(targetClientId, 'seek', null, null)`, extending `sendCommand` to include the new field in the emitted payload.
 6. **OSC (optional)** (`server/src/bridge/osc-bridge.js`)
    - add a `case '/command/seek':` that fills `commandPayload`.
@@ -145,4 +153,6 @@ runs the files in `server/test/` (listed in the `test` script of `package.json`)
 
 **[`persistence.test.js`](../server/test/persistence.test.js).** State kept across restarts ([CR-31](CODE_REVIEW.md#cr-31)): the server is killed and started again in the same temp folder. Covers what a screen gets back, protected ids, repeated kills during a stream of changes, unusable files and bad records, a deleted video, `MAX_CLIENTS`, persistence turned off, and the save on SIGTERM / SIGINT (skipped on Windows, where a signal just kills the process).
 
-There are no browser or UI tests yet (the CRA example tests were removed: they tested the CRA template, not this app), so nothing automated covers the playback logic of `client-webapp` or the dashboard. A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for the two React apps.
+**[`frontend.test.js`](../server/test/frontend.test.js).** Builds both apps with Vite into a temp folder and serves them with the real server: every file referenced by the pages must exist, under the right path and with the right type. Then it starts the two dev servers and connects a screen and an admin through their proxy.
+
+There are no browser or UI tests yet, so nothing automated covers the playback logic of `client-webapp` or the dashboard. A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for the two React apps.

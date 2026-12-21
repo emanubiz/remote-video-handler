@@ -197,6 +197,6 @@ Other state:
 - **Playback position is not kept**: after a reconnection or a server restart a screen gets its video back, but from the beginning of the file.
 - **Authentication is opt-in**: without `ADMIN_TOKEN` anyone on the network can open `/admin`; OSC is never authenticated (it can only be restricted by sender IP or bound to localhost). See [DEPLOYMENT.md](DEPLOYMENT.md#on-a-shared-network).
 - **Screens are not authenticated**: anyone on the network can register as a screen and download the videos. The id of a screen, though, can be reused only with its secret.
-- **Offline caching disabled**: the service worker is unregistered, so videos are streamed from the server (cached by the browser for 1 hour). The status shown as "Catalogo video" (field `videoDownloadStatus`) only means the video list was fetched.
+- **No offline caching**: there is no service worker, so videos are streamed from the server (cached by the browser for 1 hour). The status shown as "Catalogo video" (field `videoDownloadStatus`) only means the video list was fetched.
 - **Broadcast to every admin**: every state change sends the full client list to every admin socket (to every socket, screens included, when `ADMIN_TOKEN` is not set).
 - **Two processes, supervised only in Docker**: server and bridge are separate processes. The bridge reconnects to the server by itself, forever. In the Docker image `start.sh` stops the container when either process exits, so a restart policy brings both back; with `npm start` nothing stops or restarts the other one.

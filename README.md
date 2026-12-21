@@ -19,7 +19,7 @@ Designed for digital signage, multi-screen installations, video walls and live s
 - **Optional admin token** and OSC source allow-list for shared networks (off by default)
 - **Docker image** with server and bridge; the container exits if either stops, so a restart policy brings both back
 
-> **Current limits:** commands reach every screen within network latency, but there is **no time synchronisation** between screens, so videos may drift apart over time. Offline caching of the videos (service worker) is disabled. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#current-limits) and the [roadmap](docs/ROADMAP.md).
+> **Current limits:** commands reach every screen within network latency, but there is **no time synchronisation** between screens, so videos may drift apart over time. Videos are not cached for offline use. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#current-limits) and the [roadmap](docs/ROADMAP.md).
 
 ## How it works
 
@@ -49,7 +49,7 @@ flowchart LR
 
 ## Requirements
 
-- **Node.js 18 or later** and npm (`.env` files need 20.12+). Verified on Node 24 (the Docker image) and Node 26; older versions are no longer tested
+- **Node.js 20.19+ or 22.12+** and npm (needed to build the pages with Vite). Verified on Node 24, also used by the Docker image; other versions are not tested
 - Every screen on the **same network** as the server, with a modern browser (Chrome, Safari, Firefox, Edge)
 - Optional: Docker, and Resolume / TouchDesigner or another OSC sender
 
@@ -85,13 +85,13 @@ npm run start:bridge  # OSC bridge, in a second terminal
 ### Development
 
 ```bash
-npm run dev:server    # server with auto-restart (nodemon)
+npm run dev           # server with auto-restart + both pages with hot reload
 npm run build:all     # rebuild the frontends after changing them
 npm run osc:test      # send test OSC messages to the bridge
-npm test              # security and playback regression tests
+npm test              # automated tests
 ```
 
-The React dev servers (`npm run dev:client`, `npm run dev:admin`) need some extra setup: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#frontend-development).
+With `npm run dev` the pages are at `http://localhost:5173/client/` and `http://localhost:5174/admin/`: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#frontend-development).
 
 ## URLs
 
@@ -155,5 +155,4 @@ Details are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | Backend | Node.js, Express 4, `https` |
 | Real time | Socket.IO 4 |
 | External control | OSC (`node-osc`) |
-| Frontends | React 18 (Create React App) |
-| PWA | Workbox service worker (currently not registered) |
+| Frontends | React 18, built with Vite |

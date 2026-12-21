@@ -15,10 +15,8 @@ Or, after a build, `npm run server` and `npm run start:bridge` in two terminals 
 
 The [`Dockerfile`](../Dockerfile) is a multi-stage build:
 
-1. installs all dependencies from `package-lock.json` (`npm ci`);
-2. builds `client-webapp` and copies it to `server/static/client-webapp`;
-3. builds `admin-frontend` and copies it to `server/static/admin-frontend`;
-4. runtime image (`node:24-alpine`, like the build stages): production dependencies, server code, the two builds; runs [`start.sh`](../start.sh), which starts the server and the bridge and supervises them.
+1. build stage: installs all dependencies from `package-lock.json` (`npm ci`) and builds the two React apps with Vite;
+2. runtime image (`node:24-alpine`, like the build stage): runtime dependencies only (no React, no Vite), server code, the two builds; runs [`start.sh`](../start.sh), which starts the server and the bridge and supervises them.
 
 Videos, certificates and `.env` are **not** copied into the image (see [`.dockerignore`](../.dockerignore)): mount them.
 

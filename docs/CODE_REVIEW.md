@@ -10,7 +10,7 @@ A dedicated **[security review](#security-review)** followed the first pass: its
 
 A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
 
-The last section, **[robustness](#robustness)**, covers the reconnection race (CR-10) and the state lost on restart (CR-31).
+Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40.
 
 ## Baseline (before the changes)
 
@@ -56,17 +56,14 @@ Sorted by priority. "Backlog" points to the item that would solve it. The issues
 
 | ID | Prio | Area | Problem | Suggested fix | Backlog |
 |----|------|------|---------|---------------|---------|
-| CR-26 | P2 | deps | `npm audit`: 91 findings left (3 critical, 31 high), **all in the CRA build toolchain** (`react-scripts`, webpack-dev-server, jest...). The runtime packages were patched in [SEC-05](#sec-05). The toolchain is not loaded by the server, but it is installed in the Docker runtime image (CR-34). | They go away with the Vite migration and the dependency split. Don't `npm audit fix --force` (it replaces `react-scripts` with a broken version). | [A1](BACKLOG.md#a1), [X2](BACKLOG.md#x2) |
 | CR-27 | P2 | server | **Target state and reported state share the same fields** (`currentVideo*`, `opacity`, `clientVideoStatus`): the admin sees whichever arrived last, so a command is shown as applied before the screen confirms it. Since the [remediation](#remediation) a screen reports only the fields that changed, so a report no longer puts stale values back over a pending command. | Split `desired` and `reported` state; show both in the admin. | [G1](BACKLOG.md#g1), [F2](BACKLOG.md#f2) |
 | CR-28 | P2 | client | Commands that arrive while a video is loading rely on one flag (`shouldAutoplayAfterLoad`) and on `<video key>` remounting. The [remediation](#remediation) made every command set the flag consistently (same-video commands and `updateState` included), but there is still no command queue or explicit state machine. | Small state machine for loading/playing. | [B2](BACKLOG.md#b2) |
 | CR-29 | P2 | perf | **Full-list broadcast**: every `clientStatusUpdate` and every `adminCommand` sends the full client list to the admin room (with `ADMIN_TOKEN` set, screens do not receive it; without a token every socket is in the admin room). *Done in the [remediation](#remediation):* the opacity slider is throttled (25 commands per second per screen) and the extra `/api/clients` fetch after each command is gone. | Send diffs. | [X3](BACKLOG.md#x3) |
 | CR-30 | P2 | perf | The videos folder is read synchronously (`readdirSync`) on every registration, video command and list request. Fine for tens of files, blocks the event loop on slow disks. | Cache the list, refresh with `fs.watch`. | [X3](BACKLOG.md#x3) |
-| CR-33 | P2 | dev | `npm run dev` doesn't work (CRA dev servers on port 3000, client dev can't reach Socket.IO). | Vite with proxy to the HTTPS server. | [A1](BACKLOG.md#a1) |
-| CR-34 | P2 | deps | Every runtime and build dependency (React, react-scripts, workbox, testing-library) is in the root `dependencies`, so the runtime Docker image installs the whole CRA toolchain (the image is about 1 GB). Unused: `web-vitals`, `@testing-library/*`, most `workbox-*` (`qrcode-terminal` and `rimraf` are `devDependencies`, so they are not in the image). *Done in the [remediation](#remediation):* the image moved from Node 18 (end of life) to `node:24-alpine`. | Split server and frontend dependencies (workspaces), remove unused ones. | [A1](BACKLOG.md#a1), [X2](BACKLOG.md#x2) |
-| CR-35 | P2 | client | The service worker is **unregistered** (`index.js`) although the README described an offline PWA; the `CACHE_VIDEOS` message handler is never used; the video route only matches `.mp4`. The status shown as "Catalogo video" (it was "Download"; field `videoDownloadStatus`) only means "video list fetched". | Re-enable with explicit video pre-caching and real progress. | [G3](BACKLOG.md#g3) |
+| CR-35 | P2 | client | There is no offline cache of the videos (the unused service worker code was removed with the [move to Vite](#vite)). The status shown as "Catalogo video" (it was "Download"; field `videoDownloadStatus`) only means "video list fetched". | New service worker with explicit video pre-caching and real progress. | [G3](BACKLOG.md#g3) |
 | CR-36 | P2 | server | No real synchronisation: commands are executed on arrival. | Shared clock, scheduled start, drift correction. | [B1](BACKLOG.md#b1)-[B4](BACKLOG.md#b4) |
 | CR-38 | P3 | server | SPA fallback: a missing asset under `/admin/static/...` returns `index.html` with 200 instead of 404. | Fallback only for paths without an extension. | |
-| CR-40 | P3 | frontends | `manifest.json` and `index.html` still have the CRA defaults ("React App", "Web site created using create-react-app"). | Real names and icons. | |
+| CR-40 | P3 | frontends | The icons are still the CRA ones (names and descriptions were fixed with the [move to Vite](#vite)). | Real icons. | |
 | CR-42 | P3 | all | Mixed languages: UI, logs and connection statuses (`Connesso`/`Disconnesso`, which are part of the protocol) in Italian; code and docs in English. | Decide on i18n; use English enum values in the protocol and translate in the UI. | [A3](BACKLOG.md#a3) |
 | CR-44 | P3 | tests | Only server-level regression tests exist: `server/test/security.test.js` and, since the [remediation](#remediation), `server/test/playback.test.js` (nickname resolution, unknown videos, OSC cues dropped while the bridge is offline). Nothing automated covers the two React apps: the playback logic of the client is checked by hand in a browser. | Browser harness with simulated screens. | [A4](BACKLOG.md#a4) |
 
@@ -132,8 +129,7 @@ Things this review did **not** solve, with the reason. None of them lets a stran
 | <a id="sec-r3"></a>SEC-R3 | P2 | **Self-signed certificate.** Every device has to click through a browser warning, so on a shared Wi-Fi a device can't tell the real server from an impostor (ARP/DNS spoofing): an impostor could show its own content on the screens that connect to it, or capture the admin token typed into a fake dashboard. | Can't be fixed in code. Use a certificate the devices trust (mkcert: [DEPLOYMENT.md](DEPLOYMENT.md#https-and-certificates)); accept the warnings before the venue fills up; a warning that comes back during the show is a red flag. |
 | <a id="sec-r4"></a>SEC-R4 | P2 | **OSC has no authentication**, and a UDP sender address can be forged by a device on the same network: `OSC_ALLOWED_SOURCES` stops mistakes and casual attempts, not a determined attacker. | Protocol limit. Use `OSC_LISTEN_HOST=127.0.0.1` (VJ software on the server machine), a firewall rule, or a dedicated/wired link for the VJ machine. |
 | <a id="sec-r5"></a>SEC-R5 | P2 | **Denial of service is still possible** for a device on the network: many connections from several addresses, many parallel video downloads, floods of handshakes (connections that never complete the Socket.IO handshake are not counted by `MAX_CONNECTIONS_PER_IP`; they expire after 45 s). The limits above only bound what one socket / one address can do; where every device reaches the server from the same address (Docker Desktop, a NAT) they bound everybody together, and ten wrong admin tokens lock all admins out for a minute. In the default no-token mode any device is an admin, so the admin rate limit is the only one that applies to it. | A LAN server can't defend against a hostile LAN; a dedicated network is the answer. |
-| <a id="sec-r6"></a>SEC-R6 | P2 | **Docker image**: the processes run as root; the whole build toolchain is installed in the runtime image (CR-34). The base image was Node 18 (end of life) until the [remediation](#remediation) moved it to `node:24-alpine`. | Running as a non-root user was not changed: it needs writable `cert/` and videos mounts. `docker run --user node` is the way to try it (the mounted folders must then be writable by uid 1000); untested. The first-start certificate generation, in doubt on Node 18 (`@peculiar/x509`, used by `selfsigned`, declares Node >= 22), was verified on the Node 24 image. [Backlog X2](BACKLOG.md#x2). |
-| <a id="sec-r7"></a>SEC-R7 | P2 | **91 `npm audit` findings in the build toolchain** (CR-26). | Not reachable from the running server. Vite migration ([A1](BACKLOG.md#a1)). |
+| <a id="sec-r6"></a>SEC-R6 | P2 | **Docker image**: the processes run as root. *Done:* the build toolchain is no longer in the runtime image ([move to Vite](#vite)). The base image was Node 18 (end of life) until the [remediation](#remediation) moved it to `node:24-alpine`. | Running as a non-root user was not changed: it needs writable `cert/` and videos mounts. `docker run --user node` is the way to try it (the mounted folders must then be writable by uid 1000); untested. The first-start certificate generation, in doubt on Node 18 (`@peculiar/x509`, used by `selfsigned`, declares Node >= 22), was verified on the Node 24 image. [Backlog X2](BACKLOG.md#x2). |
 | <a id="sec-r8"></a>SEC-R8 | P3 | **The admin token is a single shared secret**, stored in the dashboard's `localStorage`, with no expiry and no per-person accounts. | Adequate for one operator on their own laptop. Press "Esci" on a machine that isn't yours; change `ADMIN_TOKEN` to revoke it everywhere. |
 | <a id="sec-r9"></a>SEC-R9 | P3 | **Origin policy details**: pages on `localhost` of the visiting device are trusted (needed for local development); "same origin" is decided by comparing the `Origin` and `Host` headers, which a DNS-rebinding page could satisfy if the user also clicked through a certificate warning for the attacker's host name. | Accepted: both need unusual conditions on the victim's device, and with `ADMIN_TOKEN` set the page still has no token. |
 | <a id="sec-r10"></a>SEC-R10 | P3 | The default configuration is still **open** (no token): a warning is logged at startup, nothing more. | Required by the rule above (local use must not need configuration). |
@@ -255,3 +251,29 @@ Fourth pass, on the branch `feat/reconnect-identity-and-persistence`: the issues
 - `start.sh` on Linux, stopped with SIGTERM like `docker stop` does: both processes end in 0.2 s and the state is saved, with file mode `0600`.
 - `npm run client:build`: OK.
 - **Not verified:** the Docker image with the `data` volume; Ctrl+C on a Windows console; the takeover with the real client page in a browser, and with a real network drop on a phone or tablet. The tests simulate the dead socket with a client that does not answer.
+
+---
+
+<a id="vite"></a>
+## Move to Vite
+
+Same branch: the two React apps are built with Vite instead of Create React App ([A1](BACKLOG.md#a1)). Addresses, commands (`npm start`, `npm run build:all`), server and OSC are unchanged. `App.jsx` is the old `App.js`, except for the server address of the dev admin.
+
+| ID | Prio | Problem | Fix |
+|----|------|---------|-----|
+| CR-26, <a id="sec-r7"></a>SEC-R7 | P2 | Dozens of `npm audit` findings, all in the CRA toolchain. | `react-scripts` removed: 0 findings, with and without `devDependencies`. |
+| CR-33 | P2 | `npm run dev` did not work. | Dev servers on fixed ports (5173, 5174) that forward API, videos and Socket.IO to the HTTPS server. Hot reload works for the client too. |
+| CR-34 | P2 | The runtime image installed the whole frontend toolchain. | `dependencies` holds the six runtime packages only, everything else is in `devDependencies`. `web-vitals`, `@testing-library/*`, `workbox-*` and `rimraf` removed. |
+| CR-35 (part) | P2 | Unused service worker code. | Removed. The client still unregisters a worker left by an old version. |
+| CR-40 (part) | P3 | "React App" names in the manifests and pages. | Real names and descriptions, `lang="it"`. The icons are still the CRA ones. |
+
+| Measure (Windows 11, Node 24) | CRA | Vite |
+|-------------------------------|-----|------|
+| `npm run build:all` | 33.8 s | 3.5 s |
+| `node_modules` | 376 MB | 105 MB |
+| `npm audit` | 64 | 0 |
+| Client JS / admin JS, not compressed | 192 kB / 194 kB | 189 kB / 190 kB |
+
+**Changes for existing setups:** Node 20.19+ or 22.12+ is needed to build; run `npm install` after the update; `REACT_APP_SERVER_URL` is replaced by `DEV_SERVER_URL` (development only).
+
+**Verification:** `npm test` on Windows: 62 tests, 59 passed, 3 skipped (POSIX only). The new [`frontend.test.js`](../server/test/frontend.test.js) builds both apps, serves them with the real server and checks every file the pages reference; it also starts both dev servers and connects a screen and an admin through them. **Not verified:** the pages in a real browser, the old browsers in the target list, the Docker image and its size.

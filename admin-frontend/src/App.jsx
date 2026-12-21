@@ -38,11 +38,9 @@ import './App.css';
  * @property {string} filename
  */
 
-// In production the admin is served by the same server it talks to.
-// In development (CRA dev server on another port) it points to the HTTPS
-// server; override with REACT_APP_SERVER_URL.
-const SERVER_URL = process.env.REACT_APP_SERVER_URL
-    || (process.env.NODE_ENV === 'production' ? window.location.origin : 'https://localhost:3000');
+// Same origin as the page: the admin is served by the server it talks to (in
+// development the Vite dev server proxies to it, see `vite.shared.mjs`).
+const SERVER_URL = window.location.origin;
 
 /** `localStorage` key of the admin token. */
 const TOKEN_STORAGE_KEY = 'adminToken';

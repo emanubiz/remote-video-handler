@@ -4,70 +4,37 @@
   "description": "Full-stack monorepo for remote video control",
   "main": "server/src/server.js",
   "scripts": {
-    "install:all": "npm install --prefix ./client-webapp && npm install --prefix ./admin-frontend",
     "server": "node server/src/server.js",
-    "dev:server": "nodemon --ignore data/ server/src/server.js",
-    "dev:client": "npm start --prefix client-webapp",
-    "dev:admin": "npm start --prefix admin-frontend",
+    "dev:server": "nodemon --watch server/src server/src/server.js",
+    "dev:client": "vite --config client-webapp/vite.config.mjs",
+    "dev:admin": "vite --config admin-frontend/vite.config.mjs",
     "start:bridge": "node server/src/bridge/osc-bridge.js",
     "osc:test": "node server/scripts/osc-sender.js",
-    "test": "node --test server/test/security.test.js server/test/playback.test.js server/test/reconnect.test.js server/test/persistence.test.js",
+    "test": "node --test server/test/security.test.js server/test/playback.test.js server/test/reconnect.test.js server/test/persistence.test.js server/test/frontend.test.js",
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\" \"npm run dev:admin\"",
-    "clean:build": "rimraf server/static/client-webapp server/static/admin-frontend",
-    "copy:client": "node -e \"require('fs').cpSync('client-webapp/build', 'server/static/client-webapp', {recursive: true, force: true})\"",
-    "copy:admin": "node -e \"require('fs').cpSync('admin-frontend/build', 'server/static/admin-frontend', {recursive: true, force: true})\"",
-    "client:build": "npm run build --prefix client-webapp && npm run copy:client",
-    "admin:build": "npm run build --prefix admin-frontend && npm run copy:admin",
-    "build:all": "npm run clean:build && npm run client:build && npm run admin:build",
+    "client:build": "vite build --config client-webapp/vite.config.mjs",
+    "admin:build": "vite build --config admin-frontend/vite.config.mjs",
+    "build:all": "npm run client:build && npm run admin:build",
     "start": "npm run build:all && concurrently \"npm run server\" \"npm run start:bridge\""
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@testing-library/jest-dom": "^5.17.0",
-    "@testing-library/react": "^13.4.0",
-    "@testing-library/user-event": "^13.5.0",
-    "concurrently": "^8.2.2",
     "cors": "^2.8.5",
     "express": "^4.19.2",
     "node-osc": "^9.1.7",
-    "nodemon": "^3.1.0",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-scripts": "^5.0.1",
     "selfsigned": "^5.4.0",
     "socket.io": "^4.7.5",
-    "socket.io-client": "^4.7.5",
-    "web-vitals": "^2.1.4",
-    "workbox-background-sync": "^6.6.1",
-    "workbox-broadcast-update": "^6.6.1",
-    "workbox-cacheable-response": "^6.6.1",
-    "workbox-core": "^6.6.1",
-    "workbox-expiration": "^6.6.1",
-    "workbox-google-analytics": "^6.6.1",
-    "workbox-navigation-preload": "^6.6.1",
-    "workbox-precaching": "^6.6.1",
-    "workbox-range-requests": "^6.6.1",
-    "workbox-routing": "^6.6.1",
-    "workbox-strategies": "^6.6.1",
-    "workbox-streams": "^6.6.1",
-    "workbox-window": "^6.6.1"
-  },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+    "socket.io-client": "^4.7.5"
   },
   "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^8.2.2",
+    "nodemon": "^3.1.0",
     "qrcode-terminal": "^0.12.0",
-    "rimraf": "^5.0.0"
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "vite": "^8.4.5"
   }
 }

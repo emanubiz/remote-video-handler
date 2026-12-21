@@ -23,7 +23,7 @@ flowchart LR
 
 | Item | Size |
 |------|------|
-| [A1](BACKLOG.md#a1) Migrate client and admin from CRA to Vite | M |
+| [A1](BACKLOG.md#a1) Migrate client and admin from CRA to Vite (**done**) | M |
 | [A2](BACKLOG.md#a2) TypeScript on server and frontends | L |
 | [A3](BACKLOG.md#a3) Shared, typed and validated protocol package (zod) | M |
 | [A4](BACKLOG.md#a4) Test harness: Playwright clients, ffmpeg test videos | L |

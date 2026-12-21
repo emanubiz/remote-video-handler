@@ -1,9 +1,9 @@
 /**
  * @file Entry point of the client webapp: mounts {@link App} into `#root`.
  *
- * The service worker is currently **unregistered** on purpose (see
- * `docs/CODE_REVIEW.md`): videos are streamed from the server, not cached
- * offline. Call `serviceWorkerRegistration.register()` instead to enable it.
+ * There is no service worker (see `docs/CODE_REVIEW.md`): videos are streamed
+ * from the server, not cached offline. One registered by an earlier version is
+ * unregistered here.
  */
 import React from 'react';
 import ReactDOM from 'react-dom/client';

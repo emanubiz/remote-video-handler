@@ -32,6 +32,7 @@ Every item must be testable **offline, headless and without a GPU**:
 <a id="a1"></a>
 ### A1 - Migrate client and admin from Create React App to Vite
 
+- **Status: done** ([details](CODE_REVIEW.md#vite)). Left out on purpose: `vite-plugin-pwa`. The service worker was disabled and its code has been removed; [G3](#g3) will add the plugin when offline caching is really built.
 - **Description:** replace `react-scripts` with Vite in `client-webapp` and `admin-frontend`; keep the `/client` and `/admin` base paths and the build output in `server/static/*`; dev servers with a proxy to the HTTPS Socket.IO server; the service worker built with `vite-plugin-pwa` (Workbox).
 - **Motivation:** CRA is deprecated and brings most of the 101 `npm audit` findings and deprecation warnings; `npm run dev` is broken today (port clash, no proxy: [CR-33](CODE_REVIEW.md)); Vite builds in seconds.
 - **Dependencies:** none.
@@ -328,7 +329,7 @@ Every item must be testable **offline, headless and without a GPU**:
 
 - **Description:** re-enable the service worker; pre-cache the videos assigned to the client (or all of them) with real progress reporting, range-request support for cached videos, cache invalidation when a file changes; the app works on a LAN without internet.
 - **Motivation:** smoother starts and resilience to network glitches; the "Download" status should mean something ([CR-35](CODE_REVIEW.md)).
-- **Dependencies:** A1 (PWA plugin).
+- **Dependencies:** none (A1 is done; the PWA plugin and the service worker have to be added here).
 - **Done when:** in the harness, after pre-caching, a client plays every video with the network to the server blocked (except Socket.IO); download progress shown in the admin matches the bytes cached; replacing a video file invalidates its cached copy.
 - **Size:** M
 
@@ -360,7 +361,7 @@ Ideas found during the code review, not in the original list.
 <a id="x2"></a>
 ### X2 - Dependency hygiene (extra)
 
-- **Status:** the Docker image is on `node:24-alpine` since the [remediation](CODE_REVIEW.md#remediation) (it was Node 18). Everything else is left.
+- **Status:** mostly done. The Docker image is on `node:24-alpine` since the [remediation](CODE_REVIEW.md#remediation); with [Vite](CODE_REVIEW.md#vite) the unused packages are gone, the frontend packages are `devDependencies` (so they are not in the runtime image) and `npm audit` reports 0 findings. Left: measure the image, workspaces (if still wanted), Renovate/Dependabot.
 - **Description:** npm workspaces (server, client, admin, protocol) with separate dependencies; remove unused packages (`qrcode-terminal` unless X4, `web-vitals`, `@testing-library/*`, unused `workbox-*`); runtime patch updates from `npm audit fix`; Docker base image on Node 22 LTS; Renovate/Dependabot.
 - **Motivation:** the runtime image ships the whole CRA toolchain; 4 critical advisories ([CR-26](CODE_REVIEW.md), [CR-34](CODE_REVIEW.md)).
 - **Dependencies:** A1.
