@@ -10,7 +10,9 @@
     "dev:admin": "vite --config admin-frontend/vite.config.mjs",
     "start:bridge": "node server/src/bridge/osc-bridge.js",
     "osc:test": "node server/scripts/osc-sender.js",
-    "test": "node --test server/test/security.test.js server/test/playback.test.js server/test/reconnect.test.js server/test/persistence.test.js server/test/frontend.test.js",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "node --test \"server/test/unit/*.test.js\" && vitest run",
+    "test:integration": "node --test server/test/security.test.js server/test/playback.test.js server/test/reconnect.test.js server/test/persistence.test.js server/test/frontend.test.js",
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\" \"npm run dev:admin\"",
     "client:build": "vite build --config client-webapp/vite.config.mjs",
     "admin:build": "vite build --config admin-frontend/vite.config.mjs",
@@ -29,12 +31,16 @@
     "socket.io-client": "^4.7.5"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^8.2.2",
+    "jsdom": "^31.3.0",
     "nodemon": "^3.1.0",
     "qrcode-terminal": "^0.12.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   }
 }

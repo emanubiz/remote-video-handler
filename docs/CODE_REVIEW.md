@@ -65,7 +65,7 @@ Sorted by priority. "Backlog" points to the item that would solve it. The issues
 | CR-38 | P3 | server | SPA fallback: a missing asset under `/admin/static/...` returns `index.html` with 200 instead of 404. | Fallback only for paths without an extension. | |
 | CR-40 | P3 | frontends | The icons are still the CRA ones (names and descriptions were fixed with the [move to Vite](#vite)). | Real icons. | |
 | CR-42 | P3 | all | Mixed languages: UI, logs and connection statuses (`Connesso`/`Disconnesso`, which are part of the protocol) in Italian; code and docs in English. | Decide on i18n; use English enum values in the protocol and translate in the UI. | [A3](BACKLOG.md#a3) |
-| CR-44 | P3 | tests | Only server-level regression tests exist: `server/test/security.test.js` and, since the [remediation](#remediation), `server/test/playback.test.js` (nickname resolution, unknown videos, OSC cues dropped while the bridge is offline). Nothing automated covers the two React apps: the playback logic of the client is checked by hand in a browser. | Browser harness with simulated screens. | [A4](BACKLOG.md#a4) |
+| CR-44 | P3 | tests | No test opens a real browser. The server has integration tests and, with the two React apps, [unit tests](#unit-tests); real playback, autoplay rules, fullscreen and layout are checked by hand. | Browser harness with simulated screens. | [A4](BACKLOG.md#a4) |
 
 ## Verification of this branch
 
@@ -277,3 +277,20 @@ Same branch: the two React apps are built with Vite instead of Create React App 
 **Changes for existing setups:** Node 20.19+ or 22.12+ is needed to build; run `npm install` after the update; `REACT_APP_SERVER_URL` is replaced by `DEV_SERVER_URL` (development only).
 
 **Verification:** `npm test` on Windows: 62 tests, 59 passed, 3 skipped (POSIX only). The new [`frontend.test.js`](../server/test/frontend.test.js) builds both apps, serves them with the real server and checks every file the pages reference; it also starts both dev servers and connects a screen and an admin through them. **Not verified:** the pages in a real browser, the old browsers in the target list, the Docker image and its size.
+
+---
+
+<a id="unit-tests"></a>
+## Unit tests
+
+Same branch: 216 unit tests, 138 for `server/src` and 78 for the two React apps (how to run and extend them: [Testing](DEVELOPMENT.md#testing)). Writing them brought out five bugs, all fixed:
+
+| Where | Problem | Fix |
+|-------|---------|-----|
+| `admin-frontend` | After the chosen global video was deleted from the folder and the list reloaded, the selector showed the first video but "Carica e Avvia su Tutti" sent the deleted one, which the server ignores. | The choice falls back to the first video, the one shown. |
+| `videos.service.js` | A folder named like a video (`x.mp4`) was listed as a video. | Folders are left out; symbolic links still work. |
+| `videos.service.js` | Accented letters split the words of a display name: "CaffèLatte". | "Caffèlatte". Only the name shown changes, not the id used by OSC. |
+| `protocol.js` | A nickname or an error message cut at its maximum length could end with half an emoji. | The whole emoji is dropped. |
+| `protocol.js` | An `adminCommand` whose `command` is an object such as `{ toString: 1 }` threw while the refusal was being written (caught, but logged as an error with its stack). | Refused with a normal warning. |
+
+**Verification:** `npm test` on Windows 11 (Node 24): 278 tests, 274 passed, 4 skipped (3 POSIX only, 1 needs the right to create symbolic links). Linux (WSL 2, Node 24), server unit tests only: 138 passed. To check that the tests notice mistakes, 34 single-line errors were put in the code one at a time (Windows): 32 were caught. The other two are the handling of symbolic links, whose test is the one skipped there, and a timer cleanup without visible effects.

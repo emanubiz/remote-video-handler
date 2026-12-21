@@ -176,7 +176,7 @@ const STATUS_UPDATE_FIELDS = Object.freeze({
     nickname: value => normalizeNickname(value) ?? undefined,
     error: value => {
         if (value === null) return null;
-        return typeof value === 'string' ? value.slice(0, MAX_LENGTH.error) : undefined;
+        return typeof value === 'string' ? truncate(value, MAX_LENGTH.error) : undefined;
     },
 });
 
@@ -221,8 +221,21 @@ function isShortStringOrNull(value, maxLength) {
 function normalizeNickname(value) {
     if (typeof value !== 'string') return null;
     // eslint-disable-next-line no-control-regex
-    const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').trim().slice(0, MAX_LENGTH.nickname).trim();
+    const printable = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').trim();
+    const clean = truncate(printable, MAX_LENGTH.nickname).trim();
     return clean.length > 0 ? clean : null;
+}
+
+/**
+ * Cuts a string without leaving half of a surrogate pair (e.g. an emoji) at the end.
+ *
+ * @param {string} text
+ * @param {number} maxLength - In UTF-16 units, like `String.length`.
+ * @returns {string}
+ */
+function truncate(text, maxLength) {
+    if (text.length <= maxLength) return text;
+    return text.slice(0, maxLength).replace(/[\ud800-\udbff]$/, '');
 }
 
 /**
@@ -309,8 +322,12 @@ function validateAdminCommand(payload) {
     if (!isNonEmptyString(targetClientId) || targetClientId.length > MAX_LENGTH.target) {
         return { ok: false, error: `targetClientId must be a non-empty string (max ${MAX_LENGTH.target} characters)` };
     }
-    if (typeof command !== 'string' || !ADMIN_COMMANDS.includes(command)) {
-        return { ok: false, error: `unknown command "${String(command).slice(0, 40)}"` };
+    if (typeof command !== 'string') {
+        // Not converted to text: `String()` throws on objects such as { toString: 1 }.
+        return { ok: false, error: `unknown command (${typeof command} instead of a string)` };
+    }
+    if (!ADMIN_COMMANDS.includes(command)) {
+        return { ok: false, error: `unknown command "${truncate(command, 40)}"` };
     }
     if (!isShortStringOrNull(videoId, MAX_LENGTH.videoId)) {
         return { ok: false, error: `videoId must be a string (max ${MAX_LENGTH.videoId} characters) or null` };

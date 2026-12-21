@@ -24,7 +24,9 @@ Requirements: Node.js 20.19+ or 22.12+ (needed by Vite), npm.
 | `npm run dev:server` | Server with nodemon |
 | `npm run start:bridge` | OSC bridge only |
 | `npm run osc:test` | Sends test OSC messages to the bridge |
-| `npm test` | Automated tests (start throwaway servers and bridges on free ports, about 45 s) |
+| `npm test` | All the automated tests, about 50 s |
+| `npm run test:unit` | Unit tests only, about 7 s |
+| `npm run test:integration` | Integration tests only (start throwaway servers and bridges on free ports) |
 | `npm run build:all` | Builds both apps into `server/static/{client-webapp,admin-frontend}`, replacing the previous builds |
 | `npm run client:build` / `admin:build` | Builds one app |
 | `npm run dev:client` / `dev:admin` | Vite dev server of one app, with hot reload (the server must be running) |
@@ -73,19 +75,22 @@ remote-video-handler/
 │   ├── scripts/
 │   │   └── osc-sender.js     # OSC test sender (npm run osc:test)
 │   ├── test/
-│   │   ├── security.test.js  # security regression tests (npm test)
+│   │   ├── unit/             # unit tests of server/src (npm run test:unit)
+│   │   ├── security.test.js  # security regression tests (npm run test:integration)
 │   │   └── ...               # playback, reconnect, persistence, frontend (see Testing)
 │   └── static/
 │       ├── videos/           # your videos (git-ignored, folder kept with .gitkeep)
 │       ├── client-webapp/    # client build (generated)
 │       └── admin-frontend/   # admin build (generated)
 ├── vite.shared.mjs           # Vite configuration shared by the two apps
+├── vitest.config.mjs         # tests of the two apps
+├── test-utils/               # fake Socket.IO client for those tests
 ├── client-webapp/            # React app for the screens (served at /client)
 │   ├── index.html, vite.config.mjs, public/
-│   └── src/  App.jsx, App.css, index.jsx, serviceWorkerRegistration.js
+│   └── src/  App.jsx, App.test.jsx, App.css, index.jsx, serviceWorkerRegistration.js
 └── admin-frontend/           # React admin dashboard (served at /admin)
     ├── index.html, vite.config.mjs, public/
-    └── src/  App.jsx, App.css, index.jsx
+    └── src/  App.jsx, App.test.jsx, App.css, index.jsx
 ```
 
 ## Conventions
@@ -143,7 +148,20 @@ Example: a `seek` command that moves every screen to a given second.
 npm test
 ```
 
-runs the files in `server/test/` (listed in the `test` script of `package.json`) with the built-in Node test runner (no extra dependency).
+runs the unit tests, then the integration tests. Node 22.12+ is needed (Vitest).
+
+### Unit tests
+
+`npm run test:unit`: fast, run them while you work.
+
+- **Server**, [`server/test/unit/`](../server/test/unit), with the built-in Node test runner: `protocol`, `security`, `config`, `clients.service`, `videos.service`, `logger`, and the address mapping of the OSC bridge. [`helpers.js`](../server/test/unit/helpers.js) loads a module with a chosen environment from an empty folder, so your `.env` is never read.
+- **React apps**, `App.test.jsx` next to each `App.jsx`, with Vitest, Testing Library and jsdom. The server is replaced by [`test-utils/fake-socket.js`](../test-utils/fake-socket.js) and a fake `fetch`; the screen test also replaces the `<video>` methods, which jsdom does not implement.
+
+New server files named `*.test.js` in that folder and new `*.test.jsx` files in the apps are picked up automatically. Test what the user or the peer sees (messages sent, text on the page), not the internals.
+
+### Integration tests
+
+`npm run test:integration` runs the files directly in `server/test/`, listed in that script of `package.json`: add new ones there.
 
 **[`security.test.js`](../server/test/security.test.js).** Each suite starts the real server (and the OSC bridge) as child processes on free ports with a temporary certificate and videos folder, then behaves like a device on the network: there is one test per finding of the [security review](CODE_REVIEW.md#security-review), plus one that checks the zero-configuration behaviour is unchanged. When you fix a security bug, add its test there.
 
@@ -155,4 +173,4 @@ runs the files in `server/test/` (listed in the `test` script of `package.json`)
 
 **[`frontend.test.js`](../server/test/frontend.test.js).** Builds both apps with Vite into a temp folder and serves them with the real server: every file referenced by the pages must exist, under the right path and with the right type. Then it starts the two dev servers and connects a screen and an admin through their proxy.
 
-There are no browser or UI tests yet, so nothing automated covers the playback logic of `client-webapp` or the dashboard. A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, the manual check above is the reference for the two React apps.
+No test opens a real browser yet: the unit tests cover the logic of the two apps, not real video playback, autoplay rules, fullscreen or layout. A harness with simulated clients (Playwright) and generated test videos (ffmpeg) is [backlog item A4](BACKLOG.md#a4). Until then, check those by hand.

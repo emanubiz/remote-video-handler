@@ -29,18 +29,22 @@ const VIDEO_EXTENSIONS = Object.freeze(['.mp4', '.webm', '.ogg', '.mov']);
 function toDisplayName(filename) {
     const name = path.basename(filename, path.extname(filename))
         .replace(/_/g, ' ')
-        .replace(/\b\w/g, c => c.toUpperCase());
+        // First letter of each word. Not `\b\w`: it takes "è" for a word break.
+        .replace(/(?<![\p{L}\p{M}\p{N}])\p{L}/gu, c => c.toUpperCase());
     return name || filename;
 }
 
 /**
  * Filters a directory listing down to videos and sorts them by display name.
  *
- * @param {string[]} files - File names from `readdir`.
+ * @param {import('fs').Dirent[]} entries - From `readdir` with `withFileTypes`.
  * @returns {VideoInfo[]} The videos, sorted by `name`.
  */
-function toVideoList(files) {
-    return files
+function toVideoList(entries) {
+    return entries
+        // Not `isFile()`: it is false for symbolic links, which are allowed.
+        .filter(entry => !entry.isDirectory())
+        .map(entry => entry.name)
         .filter(file => VIDEO_EXTENSIONS.includes(path.extname(file).toLowerCase()))
         .map(file => ({ id: file, name: toDisplayName(file), filename: file }))
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -53,8 +57,7 @@ function toVideoList(files) {
  * @throws {NodeJS.ErrnoException} If the folder can't be read (e.g. `ENOENT`).
  */
 async function listVideos() {
-    const files = await fs.promises.readdir(config.videosDir);
-    return toVideoList(files);
+    return toVideoList(await fs.promises.readdir(config.videosDir, { withFileTypes: true }));
 }
 
 /**
@@ -65,7 +68,7 @@ async function listVideos() {
  */
 function listVideosSync() {
     try {
-        return toVideoList(fs.readdirSync(config.videosDir));
+        return toVideoList(fs.readdirSync(config.videosDir, { withFileTypes: true }));
     } catch (err) {
         log.error(`Errore nella lettura della cartella video (${config.videosDir}):`, err.message);
         return [];

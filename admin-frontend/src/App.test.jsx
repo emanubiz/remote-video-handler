@@ -1,0 +1,429 @@
+/**
+ * @file Behaviour of the admin dashboard (`App.jsx`): login, client list and
+ * the `adminCommand`s it sends. Socket.IO and `fetch` are mocked.
+ */
+import React from 'react';
+import { render, screen, within, fireEvent, act, cleanup } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import App from './App';
+import { sockets, jsonResponse } from '../../test-utils/fake-socket.js';
+
+vi.mock('socket.io-client', () => import('../../test-utils/fake-socket.js'));
+
+const ORIGIN = window.location.origin;
+const VIDEOS = [{ id: 'a.mp4', name: 'Alfa', filename: 'a.mp4' }, { id: 'b.mp4', name: 'Beta', filename: 'b.mp4' }];
+
+const client = (suffix, extra = {}) => ({
+    clientId: `client-${suffix}`,
+    socketId: `socket-${suffix}`,
+    nickname: `Schermo ${suffix}`,
+    status: 'Connesso',
+    currentVideoId: 'a.mp4',
+    currentVideoFilename: 'a.mp4',
+    opacity: 1,
+    clientVideoStatus: 'paused',
+    videoDownloadStatus: 'complete',
+    downloadProgress: { cachedCount: 2, totalCount: 2 },
+    ...extra,
+});
+
+/** What `GET /api/clients` and `GET /api/videos` answer. */
+let api;
+
+beforeEach(() => {
+    localStorage.clear();
+    sockets.length = 0;
+    api = { clients: () => jsonResponse([]), videos: () => jsonResponse(VIDEOS) };
+    vi.stubGlobal('fetch', vi.fn(async (url) => (url.endsWith('/api/videos') ? api.videos() : api.clients())));
+    for (const level of ['log', 'warn', 'error']) vi.spyOn(console, level).mockImplementation(() => {});
+});
+
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
+// ---------------------------------------------------------------------------
+
+const server = (socket, event, ...args) => act(async () => { socket.receive(event, ...args); });
+const open = (socket) => act(async () => { socket.open(); });
+const refuse = (socket, code) => server(socket, 'connect_error', Object.assign(new Error(code), { data: { code } }));
+const emitted = (socket, name) => socket.sent.filter(([event]) => event === name).map(([, payload]) => payload);
+const commands = (socket) => emitted(socket, 'adminCommand');
+const button = (name, scope = screen) => scope.getByRole('button', { name });
+const click = (element) => fireEvent.click(element);
+const choose = (select, value) => fireEvent.change(select, { target: { value } });
+/** The global video selector is the first one on the page. */
+const globalSelect = () => screen.getAllByRole('combobox')[0];
+/** Queries limited to the card of one screen. */
+const card = (suffix) => within(screen.getByText(`ID Client: client-${suffix}`).closest('li'));
+const slider = (suffix) => card(suffix).getByRole('slider');
+
+/** Renders the dashboard, connected, showing `clients`. */
+async function start(clients = []) {
+    api.clients = () => jsonResponse(clients);
+    const view = render(<App />);
+    const socket = sockets.at(-1);
+    await open(socket);
+    return { socket, view };
+}
+
+const payload = (targetClientId, command, videoId = 'a.mp4', opacity = null) => ({ targetClientId, command, videoId, opacity });
+
+// ---------------------------------------------------------------------------
+
+describe('login', () => {
+    const tokenField = () => screen.getByLabelText('Token admin:');
+    const submit = async (value) => {
+        fireEvent.change(tokenField(), { target: { value } });
+        await act(async () => { click(button('Entra')); });
+    };
+
+    test('without a saved token connects as admin with no token and no "Esci"', async () => {
+        const { socket } = await start();
+        expect(socket.url).toBe(ORIGIN);
+        expect(socket.options.auth).toEqual({ role: 'admin' });
+        expect(screen.queryByRole('button', { name: 'Esci' })).toBeNull();
+        expect(fetch).toHaveBeenCalledWith(`${ORIGIN}/api/clients`, { headers: {} });
+    });
+
+    test.each([
+        ['ADMIN_AUTH_REQUIRED', 'Questo server richiede il token admin.'],
+        ['ADMIN_AUTH_INVALID', 'Token admin errato.'],
+        ['ADMIN_AUTH_THROTTLED', 'Troppi tentativi falliti: riprova tra un minuto.'],
+    ])('%s shows the form with its message', async (code, message) => {
+        render(<App />);
+        await refuse(sockets[0], code);
+        expect(screen.getByText(message)).toBeTruthy();
+        expect(tokenField().type).toBe('password');
+    });
+
+    test('other connection errors do not ask for a token', async () => {
+        const { socket } = await start();
+        await refuse(socket, 'TOO_MANY_CONNECTIONS');
+        await server(socket, 'connect_error', new Error('xhr poll error'));
+        expect(screen.queryByLabelText('Token admin:')).toBeNull();
+        expect(screen.getByText('Disconnesso')).toBeTruthy();
+    });
+
+    test('saves the trimmed token, reconnects with it and sends it to the REST API', async () => {
+        render(<App />);
+        await refuse(sockets[0], 'ADMIN_AUTH_REQUIRED');
+        await submit('  s3cret  ');
+        expect(localStorage.getItem('adminToken')).toBe('s3cret');
+        expect(sockets).toHaveLength(2);
+        expect(sockets[0].closed).toBe(true);
+        expect(sockets[1].options.auth).toEqual({ role: 'admin', token: 's3cret' });
+        await open(sockets[1]);
+        expect(fetch).toHaveBeenCalledWith(`${ORIGIN}/api/clients`, { headers: { Authorization: 'Bearer s3cret' } });
+        expect(screen.getByText('Connesso')).toBeTruthy();
+        expect(button('Esci')).toBeTruthy();
+    });
+
+    test('a blank token is not submitted', async () => {
+        render(<App />);
+        await refuse(sockets[0], 'ADMIN_AUTH_REQUIRED');
+        await submit('   ');
+        expect(sockets).toHaveLength(1);
+        expect(localStorage.getItem('adminToken')).toBeNull();
+    });
+
+    test('the same token can be tried again after it was refused', async () => {
+        render(<App />);
+        await refuse(sockets[0], 'ADMIN_AUTH_REQUIRED');
+        await submit('same');
+        await refuse(sockets[1], 'ADMIN_AUTH_THROTTLED');
+        await submit('same');
+        expect(sockets).toHaveLength(3);
+    });
+
+    test('a saved token is used at once', async () => {
+        localStorage.setItem('adminToken', 'kept');
+        const { socket } = await start();
+        expect(socket.options.auth).toEqual({ role: 'admin', token: 'kept' });
+    });
+
+    test('"Esci" forgets the token and the client list, and reconnects without it', async () => {
+        localStorage.setItem('adminToken', 'kept');
+        const { socket } = await start([client('1')]);
+        await act(async () => { click(button('Esci')); });
+        expect(localStorage.getItem('adminToken')).toBeNull();
+        expect(socket.closed).toBe(true);
+        expect(sockets.at(-1).options.auth).toEqual({ role: 'admin' });
+        expect(screen.queryByText('ID Client: client-1')).toBeNull();
+        expect(screen.getByText('Disconnesso')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Esci' })).toBeNull();
+    });
+
+    test('the socket is closed on unmount', async () => {
+        const { socket, view } = await start();
+        view.unmount();
+        expect(socket.closed).toBe(true);
+    });
+});
+
+describe('client list', () => {
+    test('says when there is no client', async () => {
+        await start();
+        expect(screen.getByText('Nessun client connesso.')).toBeTruthy();
+    });
+
+    test('shows each client with its state', async () => {
+        await start([
+            client('1', { clientVideoStatus: 'playing', opacity: 0.25 }),
+            client('2', {
+                status: 'Disconnesso', currentVideoId: null, currentVideoFilename: null, clientVideoStatus: undefined,
+                videoDownloadStatus: 'error', opacity: undefined,
+            }),
+            client('3', { videoDownloadStatus: 'pending', downloadProgress: { cachedCount: 1, totalCount: 2 } }),
+        ]);
+        const text = (suffix) => screen.getByText(`ID Client: client-${suffix}`).closest('li').textContent;
+        for (const part of ['Nickname: Schermo 1', 'Stato: Connesso', 'Video Attuale: a.mp4', 'Stato Video: playing',
+            'Catalogo video: COMPLETE ✔', 'Opacità (25%)']) {
+            expect(text('1')).toContain(part);
+        }
+        for (const part of ['Stato: Disconnesso', 'Video Attuale: Nessuno', 'Stato Video: Sconosciuto',
+            'Catalogo video: ERROR ✖', 'Opacità (100%)']) {
+            expect(text('2')).toContain(part);
+        }
+        expect(text('3')).toContain('CARICAMENTO: 1/2');
+    });
+
+    test('follows clientListUpdate, ignoring what is not a list', async () => {
+        const { socket } = await start([client('1')]);
+        await server(socket, 'clientListUpdate', [client('2')]);
+        expect(screen.queryByText('ID Client: client-1')).toBeNull();
+        expect(screen.getByText('ID Client: client-2')).toBeTruthy();
+        await server(socket, 'clientListUpdate', { error: 'x' });
+        expect(screen.getByText('ID Client: client-2')).toBeTruthy();
+    });
+
+    test('a refused or malformed REST answer leaves the list empty', async () => {
+        for (const answer of [jsonResponse({ error: 'no' }, 401), jsonResponse({ not: 'a list' })]) {
+            api.clients = () => answer;
+            const view = render(<App />);
+            await open(sockets.at(-1));
+            expect(screen.getByText('Nessun client connesso.')).toBeTruthy();
+            view.unmount();
+        }
+    });
+});
+
+describe('global commands', () => {
+    test('"Play Tutti" and "Pausa Tutti"', async () => {
+        const { socket } = await start();
+        click(button('▶️ Play Tutti'));
+        click(button('⏸️ Pausa Tutti'));
+        expect(commands(socket)).toEqual([payload('all', 'play'), payload('all', 'pause')]);
+    });
+
+    test('"Carica e Avvia su Tutti" sends the chosen video, the first one by default', async () => {
+        const { socket } = await start([client('1')]);
+        click(button('Carica e Avvia su Tutti'));
+        choose(globalSelect(), 'b.mp4');
+        // The choice made on one card does not apply to "all".
+        choose(card('1').getByRole('combobox'), 'a.mp4');
+        click(button('Carica e Avvia su Tutti'));
+        expect(commands(socket)).toEqual([payload('all', 'changeVideoAndPlay'), payload('all', 'changeVideoAndPlay', 'b.mp4')]);
+    });
+
+    test('are disabled until connected and after a disconnection, when nothing is sent', async () => {
+        render(<App />);
+        const names = ['▶️ Play Tutti', '⏸️ Pausa Tutti', 'Carica e Avvia su Tutti'];
+        names.forEach(name => expect(button(name).disabled).toBe(true));
+        await open(sockets[0]);
+        names.forEach(name => expect(button(name).disabled).toBe(false));
+        await act(async () => { sockets[0].drop(); });
+        names.forEach(name => expect(button(name).disabled).toBe(true));
+        names.forEach(name => click(button(name)));
+        expect(commands(sockets[0])).toEqual([]);
+    });
+});
+
+describe('per-screen commands', () => {
+    test('"Carica e Avvia" sends the video shown on that card', async () => {
+        const { socket } = await start([client('1', { currentVideoId: 'b.mp4' }), client('2')]);
+        click(button('Carica e Avvia', card('1')));
+        choose(card('2').getByRole('combobox'), 'b.mp4');
+        click(button('Carica e Avvia', card('2')));
+        choose(card('1').getByRole('combobox'), 'a.mp4');
+        click(button('Carica e Avvia', card('1')));
+        expect(commands(socket)).toEqual([
+            payload('client-1', 'changeVideoAndPlay', 'b.mp4'),
+            payload('client-2', 'changeVideoAndPlay', 'b.mp4'),
+            payload('client-1', 'changeVideoAndPlay', 'a.mp4'),
+        ]);
+    });
+
+    test('one button plays or pauses, depending on the screen', async () => {
+        const { socket } = await start([client('1'), client('2', { clientVideoStatus: 'playing' })]);
+        click(button('▶️ Play', card('1')));
+        click(button('⏸ Pausa', card('2')));
+        expect(commands(socket)).toEqual([payload('client-1', 'play'), payload('client-2', 'pause')]);
+        await server(socket, 'clientListUpdate', [client('1', { clientVideoStatus: 'playing' })]);
+        expect(button('⏸ Pausa', card('1'))).toBeTruthy();
+    });
+
+    test('buttons are disabled until the screen has the catalog', async () => {
+        await start([
+            client('1'),
+            client('2', { videoDownloadStatus: 'pending' }),
+            client('3', { videoDownloadStatus: 'error' }),
+        ]);
+        for (const [suffix, disabled] of [['1', false], ['2', true], ['3', true]]) {
+            expect(button('Carica e Avvia', card(suffix)).disabled).toBe(disabled);
+            expect(button('▶️ Play', card(suffix)).disabled).toBe(disabled);
+            expect(slider(suffix).disabled).toBe(false);
+        }
+    });
+
+    test('everything on a card is disabled when the server is gone', async () => {
+        const { socket } = await start([client('1')]);
+        await act(async () => { socket.drop(); });
+        expect(button('Carica e Avvia', card('1')).disabled).toBe(true);
+        expect(button('▶️ Play', card('1')).disabled).toBe(true);
+        expect(slider('1').disabled).toBe(true);
+    });
+});
+
+describe('opacity slider', () => {
+    const opacity = (value, suffix = '1') => payload(`client-${suffix}`, 'setOpacity', null, value);
+    const move = (value, suffix = '1') => act(() => { fireEvent.change(slider(suffix), { target: { value: String(value) } }); });
+    const wait = (ms) => act(() => { vi.advanceTimersByTime(ms); });
+
+    async function withFakeClock(clients = [client('1')]) {
+        const started = await start(clients);
+        vi.useFakeTimers();
+        return started;
+    }
+
+    test('sends the first value at once, then at most one every 40 ms, ending with the last', async () => {
+        const { socket } = await withFakeClock();
+        await move(0.9);
+        expect(commands(socket)).toEqual([opacity(0.9)]);
+        await move(0.8);
+        await wait(10);
+        await move(0.7);
+        await wait(29);
+        expect(commands(socket)).toEqual([opacity(0.9)]);
+        await wait(1);
+        expect(commands(socket)).toEqual([opacity(0.9), opacity(0.7)]);
+        await move(0.6);
+        await wait(40);
+        expect(commands(socket)).toEqual([opacity(0.9), opacity(0.7), opacity(0.6)]);
+        await wait(1000);
+        expect(commands(socket)).toHaveLength(3);
+    });
+
+    test('sends at once after a pause longer than 40 ms', async () => {
+        const { socket } = await withFakeClock();
+        await move(0.9);
+        await wait(40);
+        await move(0.5);
+        expect(commands(socket)).toEqual([opacity(0.9), opacity(0.5)]);
+    });
+
+    test('throttles each screen on its own', async () => {
+        const { socket } = await withFakeClock([client('1'), client('2')]);
+        await move(0.9, '1');
+        await move(0.3, '2');
+        expect(commands(socket)).toEqual([opacity(0.9, '1'), opacity(0.3, '2')]);
+    });
+
+    test.each(['mouseUp', 'touchEnd', 'pointerUp', 'blur'])('%s sends the waiting value at once, only once', async (release) => {
+        const { socket } = await withFakeClock();
+        await move(0.9);
+        await move(0.2);
+        await act(() => { fireEvent[release](slider('1')); });
+        expect(commands(socket)).toEqual([opacity(0.9), opacity(0.2)]);
+        await wait(1000);
+        await act(() => { fireEvent[release](slider('1')); });
+        expect(commands(socket)).toHaveLength(2);
+    });
+
+    test('shows the value being dragged, then the server\'s again after release', async () => {
+        const { socket } = await withFakeClock();
+        await move(0.3);
+        await server(socket, 'clientListUpdate', [client('1', { opacity: 0.8 })]);
+        expect(slider('1').value).toBe('0.3');
+        expect(card('1').getByText('Opacità (30%):')).toBeTruthy();
+        await act(() => { fireEvent.pointerUp(slider('1')); });
+        expect(slider('1').value).toBe('0.8');
+    });
+
+    test('a waiting value is not sent after unmount', async () => {
+        const { socket, view } = await withFakeClock();
+        await move(0.9);
+        await move(0.2);
+        view.unmount();
+        await wait(1000);
+        expect(commands(socket)).toEqual([opacity(0.9)]);
+    });
+});
+
+describe('video list', () => {
+    test('fills the selectors with the names', async () => {
+        await start([client('1')]);
+        for (const select of screen.getAllByRole('combobox')) {
+            expect(within(select).getAllByRole('option').map(option => [option.value, option.textContent]))
+                .toEqual([['a.mp4', 'Alfa'], ['b.mp4', 'Beta']]);
+        }
+    });
+
+    test.each([
+        ['an HTTP error', () => jsonResponse({ error: 'x' }, 500), 'HTTP 500'],
+        ['a body that is not a list', () => jsonResponse({}), 'Risposta lista video non valida'],
+        ['a network error', () => { throw new Error('offline'); }, 'offline'],
+    ])('with %s shows a message and disables the video controls', async (_name, respond, reason) => {
+        api.videos = respond;
+        await start([client('1')]);
+        expect(screen.getByText(`Impossibile leggere la lista video (${reason}).`)).toBeTruthy();
+        screen.getAllByRole('combobox').forEach(select => expect(select.disabled).toBe(true));
+        expect(button('Carica e Avvia su Tutti').disabled).toBe(true);
+        expect(button('▶️ Play Tutti').disabled).toBe(false);
+    });
+
+    test('the message goes away when a later read succeeds', async () => {
+        api.videos = () => jsonResponse({}, 500);
+        const { socket } = await start();
+        api.videos = () => jsonResponse(VIDEOS);
+        await open(socket);
+        expect(screen.queryByText(/Impossibile leggere/)).toBeNull();
+        expect(button('Carica e Avvia su Tutti').disabled).toBe(false);
+    });
+
+    test('sends the video the selector shows after the chosen one was removed', async () => {
+        const { socket } = await start();
+        choose(globalSelect(), 'b.mp4');
+        api.videos = () => jsonResponse([VIDEOS[0]]);
+        await open(socket);
+        expect(globalSelect().value).toBe('a.mp4');
+        click(button('Carica e Avvia su Tutti'));
+        expect(commands(socket).at(-1).videoId).toBe('a.mp4');
+    });
+});
+
+describe('tab visibility', () => {
+    test('asks for a state sync when the tab becomes visible, if connected', async () => {
+        let state = 'hidden';
+        vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
+        const change = (next) => { state = next; fireEvent(document, new Event('visibilitychange')); };
+        const { socket, view } = await start();
+        const syncs = () => socket.sent.filter(([event]) => event === 'requestAdminStateSync').length;
+
+        change('hidden');
+        expect(syncs()).toBe(0);
+        change('visible');
+        expect(syncs()).toBe(1);
+        await act(async () => { socket.drop(); });
+        change('visible');
+        expect(syncs()).toBe(1);
+        await open(socket);
+        view.unmount();
+        socket.connected = true;
+        change('visible');
+        expect(syncs()).toBe(1);
+    });
+});

@@ -94,7 +94,8 @@ function App() {
     const opacityThrottleRef = useRef({});
 
     /**
-     * Loads the video list and selects the first video if none is selected.
+     * Loads the video list and selects the first video if none is selected or
+     * the selected one is gone.
      * Validates `response.ok` and array shape so server errors never crash the UI.
      * @returns {Promise<void>}
      */
@@ -110,9 +111,9 @@ function App() {
             }
             setVideosError(null);
             setVideos(data);
-            if (data.length > 0) {
-                setSelectedVideoId(prev => prev || data[0].id);
-            }
+            // Keep the choice only while that video exists: otherwise the
+            // selector would show the first one and the command send the old one.
+            setSelectedVideoId(prev => (data.some(video => video.id === prev) ? prev : data[0]?.id ?? ''));
         } catch (error) {
             console.error('[ADMIN] Errore nel recuperare la lista dei video:', error);
             setVideosError(`Impossibile leggere la lista video (${error.message}).`);
