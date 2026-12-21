@@ -25,25 +25,26 @@ Designed for digital signage, multi-screen installations, video walls and live s
 
 ```mermaid
 flowchart LR
-    subgraph Show control
-        A[Admin dashboard<br/>/admin]
-        V[Resolume / TouchDesigner]
+    subgraph control["Show control"]
+        A["Admin dashboard<br/>/admin"]
+        V["Resolume / TouchDesigner"]
     end
-    subgraph Node.js
-        S[HTTPS server<br/>Express + Socket.IO<br/>:3000]
-        B[OSC bridge<br/>UDP :9000]
+    subgraph node["Node.js"]
+        S["HTTPS server<br/>Express + Socket.IO<br/>:3000"]
+        B["OSC bridge<br/>UDP :9000"]
     end
-    subgraph Screens
-        C1[Client /client]
-        C2[Client /client]
-        C3[Client /client]
+    subgraph screens["Screens"]
+        C1["Client /client"]
+        C2["Client /client"]
+        C3["Client /client"]
     end
     A -- adminCommand --> S
-    V -- OSC --> B -- adminCommand --> S
+    V -- OSC --> B
+    B -- adminCommand --> S
     S -- videoCommand --> C1 & C2 & C3
     C1 & C2 & C3 -- clientStatusUpdate --> S
-    S -- clientListUpdate --> A
-    S -. /videos/*.mp4 .-> C1 & C2 & C3
+    S -- clientListUpdate --> A & B
+    S -. "/videos/*.mp4" .-> C1 & C2 & C3
 ```
 
 ## Requirements
