@@ -10,7 +10,7 @@ A dedicated **[security review](#security-review)** followed the first pass: its
 
 A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
 
-Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)**, a **[code quality review](#code-quality)** and an **[optimization review](#optimization)**, which closed CR-29.
+Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)**, a **[code quality review](#code-quality)**, an **[optimization review](#optimization)**, which closed CR-29, and a **[readability review](#readability)**.
 
 ## Baseline (before the changes)
 
@@ -358,3 +358,20 @@ All the 2000 commands still reach the screens, and the last list has the final v
 - **CR-30, measured and left as it is:** one read of the videos folder takes about 0.2 ms with 20 files and 0.7 ms with 200, on a local disk. A cache kept fresh with `fs.watch` would add a way to show an old list for a gain nobody would see. To be looked at again for a folder on a slow or network disk, which was not measured.
 
 **Verification:** `npm test` on Windows 11 (Node 24): 296 tests, 292 passed, 4 skipped (as above). Linux, same tests as above: 207 passed, none skipped. The new test fails on the previous code. **Not verified:** a real browser.
+
+---
+
+<a id="readability"></a>
+## Readability review
+
+No change in behaviour:
+
+- **Admin:** the card of a screen and the login form are now components of their own (`ClientCard.jsx`, `LoginForm.jsx`), out of an `App.jsx` that mixed them with the connection.
+- **Client:** the handler of `videoCommand`, over 120 lines inside the effect that opens the socket, is now four functions: `adoptIdentity`, `showVideo`, `applyServerState` and `handleVideoCommand`. What is saved in the browser moved to `identity.js`.
+- **Server:** the choice of the video for a screen that comes back is a function, `refreshClientVideo`, with two cases instead of three overlapping conditions.
+
+The rest of the server was read again and left as it is.
+
+One test failed now and then (2 runs out of 7): `frontend.test.js` deleted its temporary folder while the Vite dev server was still writing there. It now waits for the dependencies of the page, and checks that they are served: 40 runs out of 40 passed.
+
+**Verification:** same tests and same results as in the optimization review, on Windows and Linux. **Not verified:** a real browser.

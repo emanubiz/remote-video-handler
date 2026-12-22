@@ -89,10 +89,10 @@ remote-video-handler/
 ├── test-utils/               # fake Socket.IO client for those tests
 ├── client-webapp/            # React app for the screens (served at /client)
 │   ├── index.html, vite.config.mjs, public/
-│   └── src/  App.jsx, App.test.jsx, App.css, index.jsx, serviceWorkerRegistration.js
+│   └── src/  App.jsx, App.test.jsx, App.css, identity.js (id, nickname and secret in the browser), index.jsx, serviceWorkerRegistration.js
 └── admin-frontend/           # React admin dashboard (served at /admin)
     ├── index.html, vite.config.mjs, public/
-    └── src/  App.jsx, App.test.jsx, App.css, index.jsx
+    └── src/  App.jsx, App.test.jsx, App.css, ClientCard.jsx, LoginForm.jsx, index.jsx
 ```
 
 ## Conventions
@@ -133,9 +133,9 @@ Example: a `seek` command that moves every screen to a given second.
 3. **Socket handler** (`server/src/sockets/client.socket.js`)
    - pass the new field from `result.value` to `handleAdminCommand()` and add it to the `videoCommand` payload sent to each client.
 4. **Client** (`client-webapp/src/App.jsx`)
-   - add a `case 'seek':` to the `switch (command)` of the `videoCommand` listener, e.g. `videoRef.current.currentTime = time`;
+   - add a `case 'seek':` to the `switch (command)` of `handleVideoCommand`, e.g. `videoRef.current.currentTime = time`;
    - report the result with `emitStatusUpdate({...})` if the state changes (only the changed fields; update the matching ref first).
-5. **Admin** (`admin-frontend/src/App.jsx`)
+5. **Admin** (`admin-frontend/src/App.jsx`, and `ClientCard.jsx` for the controls of one screen)
    - add the control (button, input) and call `sendCommand(targetClientId, 'seek', null, null)`, extending `sendCommand` to include the new field in the emitted payload.
 6. **OSC (optional)** (`server/src/bridge/osc-bridge.js`)
    - add a `case '/command/seek':` that fills `commandPayload`.

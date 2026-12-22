@@ -19,75 +19,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import './App.css';
+import { store, loadIdentity, loadClientSecret } from './identity';
 
 /**
  * Same origin as the page: the client is always served by the server it talks to.
  * @type {string}
  */
 const SERVER_URL = window.location.origin;
-
-/**
- * @param {'localStorage'|'sessionStorage'} area
- * @param {string} key
- * @returns {string|null} `null` also if the browser blocks the storage.
- */
-function readStored(area, key) {
-    try {
-        return window[area].getItem(key);
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Saves a value. If the storage is full or blocked the screen still works, but
- * forgets the value when the page is closed.
- *
- * @param {'localStorage'|'sessionStorage'} area
- * @param {string} key
- * @param {string} value
- * @returns {void}
- */
-function store(area, key, value) {
-    try {
-        window[area].setItem(key, value);
-    } catch (err) {
-        console.warn(`[CLIENT] Impossibile salvare "${key}" nel browser:`, err);
-    }
-}
-
-/**
- * The identity of this window. The screen's own is in localStorage, shared by
- * all the windows of the browser; that of an extra window, opened while the
- * screen is running, is in sessionStorage and ends with it.
- *
- * @returns {{ area: 'localStorage'|'sessionStorage', clientId: string|null, nickname: string|null }}
- */
-function loadIdentity() {
-    const area = readStored('sessionStorage', 'clientId') ? 'sessionStorage' : 'localStorage';
-    return {
-        area,
-        clientId: readStored(area, 'clientId') || null,
-        nickname: readStored(area, 'nickname') || readStored('localStorage', 'nickname') || null,
-    };
-}
-
-/**
- * The secret that lets this screen reclaim its id after a network drop.
- * Created once and kept in localStorage.
- *
- * @returns {string} 32 random bytes, base64url.
- */
-function loadClientSecret() {
-    let secret = readStored('localStorage', 'clientSecret');
-    if (!secret) {
-        const bytes = window.crypto.getRandomValues(new Uint8Array(32));
-        secret = window.btoa(String.fromCharCode(...bytes))
-            .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        store('localStorage', 'clientSecret', secret);
-    }
-    return secret;
-}
 
 /**
  * @typedef {object} VideoCommand
@@ -283,6 +221,158 @@ function App() {
         }
     }, [emitStatusUpdate]);
 
+    /**
+     * Takes the id and the nickname assigned by the server (`updateState`).
+     *
+     * @param {VideoCommand} payload
+     * @returns {void}
+     */
+    const adoptIdentity = useCallback(({ clientId: newClientId, nickname: newNickname, extraWindow }) => {
+        // From now on, also after a reconnection: never back to the shared one.
+        if (extraWindow) identityAreaRef.current = 'sessionStorage';
+
+        if (newClientId && newClientId !== clientIdRef.current) {
+            clientIdRef.current = newClientId;
+            setClientId(newClientId);
+            store(identityAreaRef.current, 'clientId', newClientId);
+            console.log(`[CLIENT] Assegnato/Aggiornato ID dal server: ${newClientId}`);
+        }
+
+        if (newNickname && (extraWindow || newNickname !== nicknameRef.current)) {
+            adoptNickname(newNickname);
+            console.log(`[CLIENT] Assegnato/Aggiornato Nickname dal server: ${newNickname}`);
+        }
+    }, [adoptNickname]);
+
+    /**
+     * Replaces the video on the screen. It is loaded after the next render;
+     * playback, if wanted, starts from `handleLoadedData`.
+     *
+     * @param {string|null} videoId
+     * @param {string|null} videoFilename
+     * @returns {void}
+     */
+    const showVideo = useCallback((videoId, videoFilename) => {
+        currentVideoIdRef.current = videoId;
+        currentVideoFilenameRef.current = videoFilename;
+        setMediaError(null);
+        setCurrentVideoId(videoId);
+        setCurrentVideoFilename(videoFilename);
+    }, []);
+
+    /**
+     * `updateState`: brings the screen to the state the server has for it.
+     *
+     * @param {VideoCommand} payload
+     * @param {boolean} isSameVideo - Whether that video is already on the screen.
+     * @returns {void}
+     */
+    const applyServerState = useCallback(({ videoId, videoFilename, opacity: newOpacity, clientVideoStatus }, isSameVideo) => {
+        const video = videoRef.current;
+        if (videoId !== undefined && videoFilename !== undefined && !isSameVideo) {
+            showVideo(videoId, videoFilename);
+        }
+        const reloading = isSameVideo && reloadIfFailed();
+        applyOpacity(newOpacity);
+
+        if (clientVideoStatus === 'playing') {
+            shouldAutoplayAfterLoad.current = true;
+            // If the same video is already loaded, start immediately;
+            // otherwise `handleLoadedData` will trigger playback.
+            const isLoaded = isSameVideo && !reloading && video && video.readyState >= 2;
+            if (isLoaded && video.paused) attemptPlay('updateState');
+        } else if (clientVideoStatus === 'paused') {
+            shouldAutoplayAfterLoad.current = false;
+            if (video && !video.paused) video.pause();
+        }
+
+        // Report catalog status immediately if it finished before the socket
+        // registered, so admin buttons never stay stuck.
+        if (videoDownloadStatusRef.current !== 'pending') {
+            emitStatusUpdate({
+                videoDownloadStatus: videoDownloadStatusRef.current,
+                downloadProgress: downloadProgressRef.current,
+            });
+        }
+    }, [showVideo, reloadIfFailed, applyOpacity, attemptPlay, emitStatusUpdate]);
+
+    /**
+     * Applies a command from the server to the `<video>` and local state,
+     * updating refs synchronously before reporting back.
+     *
+     * @param {VideoCommand} payload
+     * @returns {void}
+     */
+    const handleVideoCommand = useCallback((payload) => {
+        const { command, videoId, videoFilename, opacity: newOpacity } = payload;
+        adoptIdentity(payload);
+
+        const video = videoRef.current;
+        const isSameVideo = videoId === currentVideoIdRef.current
+            && videoFilename === currentVideoFilenameRef.current;
+
+        switch (command) {
+            case 'changeVideo':
+                shouldAutoplayAfterLoad.current = false;
+                if (!isSameVideo) {
+                    showVideo(videoId, videoFilename);
+                    emitStatusUpdate({
+                        currentVideoId: videoId,
+                        currentVideoFilename: videoFilename,
+                        clientVideoStatus: 'paused',
+                    });
+                } else if (!reloadIfFailed() && video && !video.paused) {
+                    video.pause();
+                } else {
+                    emitStatusUpdate({ clientVideoStatus: 'paused' });
+                }
+                break;
+
+            case 'changeVideoAndPlay':
+                shouldAutoplayAfterLoad.current = true;
+                if (!isSameVideo) {
+                    showVideo(videoId, videoFilename);
+                    emitStatusUpdate({
+                        currentVideoId: videoId,
+                        currentVideoFilename: videoFilename,
+                    });
+                } else if (video && !reloadIfFailed()) {
+                    if (video.paused) {
+                        attemptPlay('changeVideoAndPlay');
+                    } else {
+                        emitStatusUpdate({ clientVideoStatus: 'playing' });
+                    }
+                }
+                break;
+
+            case 'play':
+                shouldAutoplayAfterLoad.current = true;
+                if (video && !reloadIfFailed()) attemptPlay('play');
+                break;
+
+            case 'pause':
+                shouldAutoplayAfterLoad.current = false;
+                if (video) {
+                    video.pause();
+                } else {
+                    emitStatusUpdate({ clientVideoStatus: 'paused' });
+                }
+                break;
+
+            case 'setOpacity':
+                if (applyOpacity(newOpacity)) emitStatusUpdate({ opacity: newOpacity });
+                break;
+
+            case 'updateState':
+                applyServerState(payload, isSameVideo);
+                break;
+
+            default:
+                console.log('[CLIENT] Comando sconosciuto:', command);
+        }
+    }, [adoptIdentity, showVideo, applyServerState, reloadIfFailed, applyOpacity, attemptPlay, emitStatusUpdate]);
+
+
     // Socket lifecycle: created once per registration session.
     useEffect(() => {
         if (!isRegistered) return;
@@ -331,136 +421,13 @@ function App() {
             adoptNickname(newNickname);
         });
 
-        /**
-         * Applies a command from the server to the `<video>` and local state,
-         * updating refs synchronously before reporting back.
-         *
-         * @param {VideoCommand} payload
-         */
-        socket.on('videoCommand', ({ command, videoId, videoFilename, opacity: newOpacity, clientVideoStatus: newVideoStatus, clientId: assignedClientId, nickname: assignedNickname, extraWindow }) => {
-            // From now on, also after a reconnection: never back to the shared one.
-            if (extraWindow) identityAreaRef.current = 'sessionStorage';
-
-            if (assignedClientId && assignedClientId !== clientIdRef.current) {
-                clientIdRef.current = assignedClientId;
-                setClientId(assignedClientId);
-                store(identityAreaRef.current, 'clientId', assignedClientId);
-                console.log(`[CLIENT] Assegnato/Aggiornato ID dal server: ${assignedClientId}`);
-            }
-
-            if (assignedNickname && (extraWindow || assignedNickname !== nicknameRef.current)) {
-                adoptNickname(assignedNickname);
-                console.log(`[CLIENT] Assegnato/Aggiornato Nickname dal server: ${assignedNickname}`);
-            }
-
-            const updateVideoState = (nextId, nextFilename) => {
-                currentVideoIdRef.current = nextId;
-                currentVideoFilenameRef.current = nextFilename;
-                setMediaError(null);
-                setCurrentVideoId(nextId);
-                setCurrentVideoFilename(nextFilename);
-            };
-
-            const isSameVideo = videoId === currentVideoIdRef.current
-                && videoFilename === currentVideoFilenameRef.current;
-
-            switch (command) {
-                case 'changeVideo':
-                    shouldAutoplayAfterLoad.current = false;
-                    if (!isSameVideo) {
-                        updateVideoState(videoId, videoFilename);
-                        emitStatusUpdate({
-                            currentVideoId: videoId,
-                            currentVideoFilename: videoFilename,
-                            clientVideoStatus: 'paused',
-                        });
-                    } else if (!reloadIfFailed() && videoRef.current && !videoRef.current.paused) {
-                        videoRef.current.pause();
-                    } else {
-                        emitStatusUpdate({ clientVideoStatus: 'paused' });
-                    }
-                    break;
-
-                case 'changeVideoAndPlay':
-                    shouldAutoplayAfterLoad.current = true;
-                    if (!isSameVideo) {
-                        updateVideoState(videoId, videoFilename);
-                        emitStatusUpdate({
-                            currentVideoId: videoId,
-                            currentVideoFilename: videoFilename,
-                        });
-                    } else if (videoRef.current && !reloadIfFailed()) {
-                        if (videoRef.current.paused) {
-                            attemptPlay('changeVideoAndPlay');
-                        } else {
-                            emitStatusUpdate({ clientVideoStatus: 'playing' });
-                        }
-                    }
-                    break;
-
-                case 'play':
-                    shouldAutoplayAfterLoad.current = true;
-                    if (videoRef.current && !reloadIfFailed()) {
-                        attemptPlay('play');
-                    }
-                    break;
-
-                case 'pause':
-                    shouldAutoplayAfterLoad.current = false;
-                    if (videoRef.current) {
-                        videoRef.current.pause();
-                    } else {
-                        emitStatusUpdate({ clientVideoStatus: 'paused' });
-                    }
-                    break;
-
-                case 'setOpacity':
-                    if (applyOpacity(newOpacity)) emitStatusUpdate({ opacity: newOpacity });
-                    break;
-
-                case 'updateState': {
-                    const catalogReady = videoDownloadStatusRef.current !== 'pending';
-                    if (videoId !== undefined && videoFilename !== undefined && !isSameVideo) {
-                        updateVideoState(videoId, videoFilename);
-                    }
-                    const reloading = isSameVideo && reloadIfFailed();
-                    applyOpacity(newOpacity);
-
-                    if (newVideoStatus === 'playing') {
-                        shouldAutoplayAfterLoad.current = true;
-                        // If the same video is already loaded, start immediately;
-                        // otherwise `handleLoadedData` will trigger playback.
-                        if (isSameVideo && !reloading && videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.paused) {
-                            attemptPlay('updateState');
-                        }
-                    } else if (newVideoStatus === 'paused') {
-                        shouldAutoplayAfterLoad.current = false;
-                        if (videoRef.current && !videoRef.current.paused) {
-                            videoRef.current.pause();
-                        }
-                    }
-
-                    // Report catalog status immediately if it finished before
-                    // the socket registered, so admin buttons never stay stuck.
-                    if (catalogReady) {
-                        emitStatusUpdate({
-                            videoDownloadStatus: videoDownloadStatusRef.current,
-                            downloadProgress: downloadProgressRef.current,
-                        });
-                    }
-                    break;
-                }
-
-                default:
-                    console.log('[CLIENT] Comando sconosciuto:', command);
-            }
-        });
+        socket.on('videoCommand', handleVideoCommand);
 
         return () => {
             socket.disconnect();
             socketRef.current = null;
         };
-    }, [isRegistered, preloadVideos, emitStatusUpdate, attemptPlay, reloadIfFailed, adoptNickname, applyOpacity]);
+    }, [isRegistered, preloadVideos, adoptNickname, handleVideoCommand]);
 
     // Loads the new source into the <video> whenever the file name changes.
     useEffect(() => {

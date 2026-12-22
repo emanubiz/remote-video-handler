@@ -172,16 +172,26 @@ const restoreClients = (records, savedAt) => {
 };
 
 /**
- * First video in alphabetical order, used as the default for new clients.
+ * Checks the video of a known client that comes back: the first one if it had
+ * none, or, paused, if its own is no longer in the folder. Id and file name are
+ * always taken from the same video: a screen may have reported only one of them.
  *
- * @param {import('../protocol').VideoInfo[]} videos - The available videos.
- * @returns {{ id: string|null, filename: string|null }} Nulls if there are no videos.
+ * @param {ClientState} client - Updated in place.
+ * @param {import('../protocol').VideoInfo[]} videos - The available videos;
+ *   nothing changes if there are none.
+ * @returns {void}
  */
-const getFirstVideoDetails = (videos) => {
-    if (videos.length > 0) {
-        return { id: videos[0].id, filename: videos[0].filename };
+const refreshClientVideo = (client, videos) => {
+    if (videos.length === 0) return;
+    const ownId = client.currentVideoId;
+    const own = ownId ? videosService.findVideo(videos, ownId) : undefined;
+    const video = own || videos[0];
+    if (ownId && !own) {
+        log.warn(`Client ${client.clientId}: il video "${ownId}" non esiste più, uso "${video.id}" in pausa`);
+        client.clientVideoStatus = 'paused';
     }
-    return { id: null, filename: null };
+    client.currentVideoId = video.id;
+    client.currentVideoFilename = video.filename;
 };
 
 /**
@@ -254,7 +264,7 @@ const makeRoomForNewClient = () => {
  */
 const registerClient = (clientId, socketId, nickname) => {
     const videos = videosService.listVideosSync();
-    const { id: firstVideoId, filename: firstVideoFilename } = getFirstVideoDetails(videos);
+    const firstVideo = videos[0];
     const known = clients.get(clientId);
 
     if (!known) {
@@ -264,8 +274,8 @@ const registerClient = (clientId, socketId, nickname) => {
             socketId,
             nickname,
             status: STATUS.CONNECTED,
-            currentVideoId: firstVideoId,
-            currentVideoFilename: firstVideoFilename,
+            currentVideoId: firstVideo?.id ?? null,
+            currentVideoFilename: firstVideo?.filename ?? null,
             opacity: 1,
             clientVideoStatus: 'paused',
             ...initialDownloadState()
@@ -278,24 +288,7 @@ const registerClient = (clientId, socketId, nickname) => {
         known.socketId = socketId;
         known.status = STATUS.CONNECTED;
         known.nickname = nickname;
-
-        // Give it a video if it had none and one is now available, or if its
-        // own was removed from the folder. Otherwise id and file name are taken
-        // from the same video: a screen may have reported only one of them.
-        const own = known.currentVideoId ? videosService.findVideo(videos, known.currentVideoId) : undefined;
-        if (own) {
-            known.currentVideoId = own.id;
-            known.currentVideoFilename = own.filename;
-        }
-        const missing = Boolean(known.currentVideoId && firstVideoId && !own);
-        if (missing) {
-            log.warn(`Client ${clientId}: il video "${known.currentVideoId}" non esiste più, uso "${firstVideoId}" in pausa`);
-            known.clientVideoStatus = 'paused';
-        }
-        if (missing || (!known.currentVideoId && firstVideoId)) {
-            known.currentVideoId = firstVideoId;
-            known.currentVideoFilename = firstVideoFilename;
-        }
+        refreshClientVideo(known, videos);
     }
     changed();
     return clients.get(clientId);
@@ -368,7 +361,7 @@ const handleAdminCommand = (targetClientId, command, videoId, opacity) => {
             return;
         }
 
-        if (isVideoChange && videoToPlay) {
+        if (videoToPlay) {
             client.currentVideoId = videoToPlay.id;
             client.currentVideoFilename = videoToPlay.filename;
             client.clientVideoStatus = command === 'changeVideoAndPlay' ? 'playing' : 'paused';

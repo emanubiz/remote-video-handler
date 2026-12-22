@@ -239,6 +239,16 @@ describe('Vite dev server in front of the server', () => {
         assert.equal(entry.status, 200);
         assert.match(entry.type, /javascript/);
 
+        // Vite answers these when it has finished preparing them: without
+        // waiting, it could still be writing in `dir` when `dir` is deleted.
+        const dependencies = [...entry.body.matchAll(/from\s*"([^"]*\/deps\/[^"]+)"/g)].map(match => match[1]);
+        assert.ok(dependencies.length > 0, 'the page imports its dependencies');
+        for (const dependency of dependencies) {
+            const { status, type } = await get(dev.url + dependency);
+            assert.equal(status, 200, dependency);
+            assert.match(type, /javascript/);
+        }
+
         const videos = await get(`${dev.url}/api/videos`);
         assert.equal(videos.status, 200);
         assert.match(videos.type, /^application\/json/);
