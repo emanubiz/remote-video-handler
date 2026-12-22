@@ -171,6 +171,13 @@ describe('production build served by the server', () => {
             }
         });
     }
+
+    test('client: black behind the page, so that lowering the opacity fades to black (CR-45)', () => {
+        const assets = path.join(dir, 'static', 'client-webapp', 'assets');
+        const css = fs.readdirSync(assets).filter(file => file.endsWith('.css'))
+            .map(file => fs.readFileSync(path.join(assets, file), 'utf8')).join('\n');
+        assert.match(css, /(^|[}\n])body\{[^}]*background(-color)?:#000[;}]/);
+    });
 });
 
 describe('Vite dev server in front of the server', () => {

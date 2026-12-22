@@ -200,7 +200,7 @@ How the client applies it:
 | `changeVideo` | Loads the new video; no autoplay. If it is the video already loaded, pauses it |
 | `changeVideoAndPlay` | Loads the new video and plays it on `loadeddata`. If it is the video already loaded, plays it |
 | `play` / `pause` | `video.play()` / `video.pause()`. A `play` that arrives while the video is still loading starts it on `loadeddata`; a `pause` cancels a pending autoplay |
-| `setOpacity` | Sets the page opacity (only if 0..1 and different) |
+| `setOpacity` | Sets the page opacity (only if 0..1 and different); 0 is a black screen |
 
 If the loaded video had failed (server down, network drop), `updateState`, `play` and both `changeVideo*` for the same video load it again, from the beginning.
 

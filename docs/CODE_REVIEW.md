@@ -66,7 +66,6 @@ Sorted by priority. "Backlog" points to the item that would solve it. The issues
 | CR-40 | P3 | frontends | The icons are still the CRA ones (names and descriptions were fixed with the [move to Vite](#vite)). | Real icons. | |
 | CR-42 | P3 | all | Mixed languages: UI, logs and connection statuses (`Connesso`/`Disconnesso`, which are part of the protocol) in Italian; code and docs in English. | Decide on i18n; use English enum values in the protocol and translate in the UI. | [A3](BACKLOG.md#a3) |
 | CR-44 | P3 | tests | No test opens a real browser. The server has integration tests and, with the two React apps, [unit tests](#unit-tests); real playback, autoplay rules, fullscreen and layout are checked by hand. | Browser harness with simulated screens. | [A4](BACKLOG.md#a4) |
-| CR-45 | P3 | client | Lowering the opacity fades the screen to **white**, not to black: the opacity applies to the whole page, and the page behind it has no background. Same in the old build. | `background: #000` on `body`; it changes what the audience sees, so it is left to the owner. | - |
 
 ## Verification of this branch
 
@@ -418,6 +417,6 @@ The production build, served by the real server, was driven through the DevTools
 - the pages next to the old Create React App build: same elements, positions and styles;
 - no JavaScript exception and no Content Security Policy violation.
 
-It found one problem, which is not new: the fade to white (CR-45). The "Not verified: a real browser" notes of the reviews above are superseded by this run. The script is not in the repository: a permanent harness is still [A4](BACKLOG.md#a4).
+It found one problem, already in the old build and now fixed: **CR-45** (P3), lowering the opacity faded the screen to white, because the page had no background behind it. It is now black: at opacity 0 the screen is `rgb(0,0,0)`, it was `rgb(255,255,255)`. The "Not verified: a real browser" notes of the reviews above are superseded by this run. The script is not in the repository: a permanent harness is still [A4](BACKLOG.md#a4).
 
 **Not verified:** phones, tablets, Safari, Firefox, the oldest browsers in the target list, fullscreen, a real network drop, the Docker image.
