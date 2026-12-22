@@ -200,6 +200,31 @@ describe('default configuration (no ADMIN_TOKEN)', () => {
         assert.equal(JSON.parse(res.body).length, 1);
     });
 
+    test('the client list goes to the admins only, and a burst of commands sends few of them', async () => {
+        const screen = await registerScreen(server.url, 'Senza lista');
+        const admin = await connect(server.url);
+        const lists = { screen: [], admin: [] };
+        screen.socket.on('clientListUpdate', list => lists.screen.push(list));
+        admin.on('clientListUpdate', list => lists.admin.push(list));
+        for (let i = 1; i <= 100; i++) {
+            admin.emit('adminCommand', { targetClientId: 'Senza lista', command: 'setOpacity', opacity: i / 200 });
+        }
+        await sleep(500);
+        assert.equal(screen.commands.at(-1).opacity, 0.5);
+        assert.equal(screen.commands.length, 101, 'every command reaches the screen');
+        assert.ok(lists.admin.length >= 1 && lists.admin.length <= 20, `${lists.admin.length} lists for 100 commands`);
+        assert.equal(lists.admin.at(-1).find(c => c.clientId === screen.state.clientId).opacity, 0.5, 'the last change is sent');
+        assert.equal(lists.screen.length, 0);
+
+        // A screen that asks for the list still gets it.
+        screen.socket.emit('requestAdminStateSync');
+        await sleep(200);
+        assert.equal(lists.screen.length, 1);
+        screen.socket.close();
+        admin.close();
+        await sleep(200);
+    });
+
     test('security headers are set and errors do not leak stack traces', async () => {
         const res = await get(`${server.url}/api/videos`);
         assert.equal(res.status, 200);

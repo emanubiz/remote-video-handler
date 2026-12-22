@@ -54,16 +54,39 @@ const safe = (event, socket, handler) => (...args) => {
 /** Events reserved to admins (dashboard, OSC bridge). */
 const ADMIN_EVENTS = Object.freeze(['adminCommand', 'requestAdminStateSync']);
 
+/** Shortest time between two broadcasts of the client list. */
+const LIST_INTERVAL_MS = 50;
+
+/** Runs while the next broadcast has to wait. @type {NodeJS.Timeout|null} */
+let listTimer = null;
+
+/** `true` if the list changed while {@link listTimer} was running. */
+let listPending = false;
+
 /**
- * Sends the full client list (`clientListUpdate`) to the admin sockets:
- * every socket when `ADMIN_TOKEN` is not set, only the authenticated ones
- * otherwise (screens never use the list, and it contains every client id).
+ * Sends the full client list (`clientListUpdate`) to the admin sockets: the
+ * authenticated ones, or, when `ADMIN_TOKEN` is not set, every socket that is
+ * not a registered screen (screens never use the list).
+ *
+ * At once if the last one is old enough, otherwise when it is: one opacity
+ * step for all the screens changes the list once per screen. The last change
+ * is always sent.
  *
  * @param {IoServer} io
  * @returns {void}
  */
 const broadcastClientList = (io) => {
+    if (listTimer) {
+        listPending = true;
+        return;
+    }
     io.to(security.ADMIN_ROOM).emit('clientListUpdate', clientsService.getClientsListForApi());
+    listTimer = setTimeout(() => {
+        listTimer = null;
+        if (!listPending) return;
+        listPending = false;
+        broadcastClientList(io);
+    }, LIST_INTERVAL_MS);
 };
 
 /**
@@ -265,6 +288,9 @@ module.exports = (io, socket) => {
         }
         clientsService.setClientSecret(clientIdToRegister, clientSecret);
         socket.data.clientId = clientIdToRegister;
+        // Without ADMIN_TOKEN every socket starts in the room; a screen can
+        // still send commands, it only stops receiving the list.
+        socket.leave(security.ADMIN_ROOM);
         // Closed only after the record moved, so its `disconnect` finds nothing.
         // A transport close (not `disconnect(true)`) lets a page that is just
         // slow reconnect by itself.

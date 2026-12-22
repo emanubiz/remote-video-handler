@@ -18,7 +18,7 @@ All parties connect to the default namespace of `https://<server>:<PORT>` (defau
 - **Connections per IP:** `MAX_CONNECTIONS_PER_IP` (default 50). Beyond it the handshake fails with `TOO_MANY_CONNECTIONS`.
 - **Message size:** 100 kB per incoming message; a larger one closes that connection.
 - **Roles.** A socket is either a *screen* or an *admin*. Admin events (`adminCommand`, `requestAdminStateSync`) from a non-admin socket are dropped with a `WARN`, and only admins receive `clientListUpdate`.
-  - `ADMIN_TOKEN` not set (default): every socket is an admin, as it always was.
+  - `ADMIN_TOKEN` not set (default): every socket is an admin, as it always was. Registered screens can send admin events but do not receive the `clientListUpdate` broadcasts.
   - `ADMIN_TOKEN` set: a socket is an admin only if it presents the token in the handshake. Screens connect without `auth` and need no token.
 
 ```js
@@ -212,7 +212,7 @@ If the browser refuses `play()` (autoplay policy) or the file can't be loaded, t
 
 ### `clientListUpdate`
 
-**Server -> admin sockets** (or only the sender after `requestAdminStateSync`). Without `ADMIN_TOKEN` every socket is an admin, so everyone receives it. Payload: `ClientState[]`, every known client, including those restored from `STATE_FILE` (up to `MAX_CLIENTS`). Sent after each registration, status report, admin command and disconnection.
+**Server -> admin sockets** (or only the sender after `requestAdminStateSync`). Without `ADMIN_TOKEN` every socket receives it until it registers as a screen. Payload: `ClientState[]`, every known client, including those restored from `STATE_FILE` (up to `MAX_CLIENTS`). Sent after each registration, status report, admin command and disconnection, at most once every 50 ms: changes closer than that arrive together, and the last one is always sent.
 
 ### `videoListUpdate`
 

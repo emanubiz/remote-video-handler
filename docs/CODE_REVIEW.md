@@ -10,7 +10,7 @@ A dedicated **[security review](#security-review)** followed the first pass: its
 
 A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
 
-Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)** and a **[code quality review](#code-quality)**.
+Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)**, a **[code quality review](#code-quality)** and an **[optimization review](#optimization)**, which closed CR-29.
 
 ## Baseline (before the changes)
 
@@ -58,8 +58,8 @@ Sorted by priority. "Backlog" points to the item that would solve it. The issues
 |----|------|------|---------|---------------|---------|
 | CR-27 | P2 | server | **Target state and reported state share the same fields** (`currentVideo*`, `opacity`, `clientVideoStatus`): the admin sees whichever arrived last, so a command is shown as applied before the screen confirms it. Since the [remediation](#remediation) a screen reports only the fields that changed, so a report no longer puts stale values back over a pending command. | Split `desired` and `reported` state; show both in the admin. | [G1](BACKLOG.md#g1), [F2](BACKLOG.md#f2) |
 | CR-28 | P2 | client | Commands that arrive while a video is loading rely on one flag (`shouldAutoplayAfterLoad`) and on `<video key>` remounting. The [remediation](#remediation) made every command set the flag consistently (same-video commands and `updateState` included), but there is still no command queue or explicit state machine. | Small state machine for loading/playing. | [B2](BACKLOG.md#b2) |
-| CR-29 | P2 | perf | **Full-list broadcast**: every `clientStatusUpdate` and every `adminCommand` sends the full client list to the admin room (with `ADMIN_TOKEN` set, screens do not receive it; without a token every socket is in the admin room). *Done in the [remediation](#remediation):* the opacity slider is throttled (25 commands per second per screen) and the extra `/api/clients` fetch after each command is gone. | Send diffs. | [X3](BACKLOG.md#x3) |
-| CR-30 | P2 | perf | The videos folder is read synchronously (`readdirSync`) on every registration, video command and list request. Fine for tens of files, blocks the event loop on slow disks. | Cache the list, refresh with `fs.watch`. | [X3](BACKLOG.md#x3) |
+| CR-29 | P2 | perf | **Full-list broadcast**: every `clientStatusUpdate` and every `adminCommand` sends the full client list to the admin room (with `ADMIN_TOKEN` set, screens do not receive it; without a token every socket is in the admin room). *Done in the [remediation](#remediation):* the opacity slider is throttled (25 commands per second per screen) and the extra `/api/clients` fetch after each command is gone. **Fixed** in the [optimization review](#optimization): at most one list every 50 ms, none to the screens. | Send diffs. | [X3](BACKLOG.md#x3) |
+| CR-30 | P2 | perf | The videos folder is read synchronously (`readdirSync`) on every registration, video command and list request. Fine for tens of files, blocks the event loop on slow disks. *[Measured](#optimization):* under 1 ms with 200 files on a local disk, left as it is. | Cache the list, refresh with `fs.watch`. | [X3](BACKLOG.md#x3) |
 | CR-35 | P2 | client | There is no offline cache of the videos (the unused service worker code was removed with the [move to Vite](#vite)). The status shown as "Catalogo video" (it was "Download"; field `videoDownloadStatus`) only means "video list fetched". | New service worker with explicit video pre-caching and real progress. | [G3](BACKLOG.md#g3) |
 | CR-36 | P2 | server | No real synchronisation: commands are executed on arrival. | Shared clock, scheduled start, drift correction. | [B1](BACKLOG.md#b1)-[B4](BACKLOG.md#b4) |
 | CR-38 | P3 | server | SPA fallback: a missing asset under `/admin/static/...` returns `index.html` with 200 instead of 404. | Fallback only for paths without an extension. | |
@@ -337,3 +337,24 @@ Same branch, all the server and frontend code read again for duplication, dead c
 | Both apps | Repeated code (nickname, opacity, sending the waiting value) and a reference never read. | One function each; removed. |
 
 **Verification:** `npm test` on Windows 11 (Node 24): 295 tests, 291 passed, 4 skipped (as above). Linux, same tests as above: 206 passed, none skipped. **Not verified:** a real browser.
+
+---
+
+<a id="optimization"></a>
+## Optimization review
+
+Measured with the real server and 20 simulated screens, each answering every command with its status, while an admin moves the opacity of all of them 25 times per second for 4 seconds (Windows 11, Node 24, one run each):
+
+| Client lists sent | Before | After |
+|-------------------|--------|-------|
+| To the admin | 2100 | 72 |
+| To the 20 screens, without `ADMIN_TOKEN` | 42000 | 0 |
+| Total size as JSON, without `ADMIN_TOKEN` | 272 MB | 0.4 MB |
+| Total size as JSON, with `ADMIN_TOKEN` | 13 MB | 0.4 MB |
+
+All the 2000 commands still reach the screens, and the last list has the final values. The CPU time of the server varied too much between runs to give a figure.
+
+- **CR-29, fixed:** the list is sent at most once every 50 ms, the first change at once and the last one always. Registered screens no longer receive it, with or without a token; they can still send commands and ask for the list as before. Diffs are not needed at this rate.
+- **CR-30, measured and left as it is:** one read of the videos folder takes about 0.2 ms with 20 files and 0.7 ms with 200, on a local disk. A cache kept fresh with `fs.watch` would add a way to show an old list for a gain nobody would see. To be looked at again for a folder on a slow or network disk, which was not measured.
+
+**Verification:** `npm test` on Windows 11 (Node 24): 296 tests, 292 passed, 4 skipped (as above). Linux, same tests as above: 207 passed, none skipped. The new test fails on the previous code. **Not verified:** a real browser.

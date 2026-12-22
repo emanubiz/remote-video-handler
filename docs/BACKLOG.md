@@ -371,7 +371,7 @@ Ideas found during the code review, not in the original list.
 <a id="x3"></a>
 ### X3 - Traffic and performance (extra)
 
-- **Status:** the admin room (security review), the throttled opacity slider and the removal of the extra `/api/clients` fetch ([remediation](CODE_REVIEW.md#remediation)) are **done**. Left: diff updates and the cached video list.
+- **Status:** the admin room (security review), the throttled opacity slider and the removal of the extra `/api/clients` fetch ([remediation](CODE_REVIEW.md#remediation)) are **done**. So is the limit on how often the list is sent, never to the screens ([optimization review](CODE_REVIEW.md#optimization)), which makes diff updates unnecessary. Left: the cached video list, only worth it for a videos folder on a slow or network disk.
 - **Description:** admins in their own room (screens stop receiving `clientListUpdate`); diff updates instead of the full list; throttled opacity slider; cached video list refreshed with `fs.watch`; drop the extra `/api/clients` fetch after each command.
 - **Motivation:** [CR-29](CODE_REVIEW.md), [CR-30](CODE_REVIEW.md); matters with dozens of screens on Wi-Fi.
 - **Dependencies:** A3.
