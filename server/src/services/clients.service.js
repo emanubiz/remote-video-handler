@@ -200,12 +200,15 @@ const getClientsListForApi = () => [...clients.values()];
 /**
  * @param {string} nickname
  * @returns {ClientState|undefined} The connected client with that nickname, or
- *   the first disconnected one if none is currently connected.
+ *   the last one seen if none is connected: a screen that lost its id leaves
+ *   an old record with the same nickname behind.
  */
 const getClientByNickname = (nickname) => {
-    const all = getClientsListForApi();
-    return all.find(client => client.nickname === nickname && client.status === STATUS.CONNECTED)
-        || all.find(client => client.nickname === nickname);
+    const sameName = getClientsListForApi().filter(client => client.nickname === nickname);
+    const lastSeen = client => disconnectedAt.get(client.clientId) ?? 0;
+    return sameName.find(client => client.status === STATUS.CONNECTED)
+        // The newest record if they were last seen at the same time.
+        || sameName.reduce((last, client) => (last && lastSeen(last) > lastSeen(client) ? last : client), undefined);
 };
 
 /**
@@ -277,9 +280,14 @@ const registerClient = (clientId, socketId, nickname) => {
         known.nickname = nickname;
 
         // Give it a video if it had none and one is now available, or if its
-        // own was removed from the folder.
-        const missing = Boolean(known.currentVideoId && firstVideoId
-            && !videosService.findVideo(videos, known.currentVideoId));
+        // own was removed from the folder. Otherwise id and file name are taken
+        // from the same video: a screen may have reported only one of them.
+        const own = known.currentVideoId ? videosService.findVideo(videos, known.currentVideoId) : undefined;
+        if (own) {
+            known.currentVideoId = own.id;
+            known.currentVideoFilename = own.filename;
+        }
+        const missing = Boolean(known.currentVideoId && firstVideoId && !own);
         if (missing) {
             log.warn(`Client ${clientId}: il video "${known.currentVideoId}" non esiste più, uso "${firstVideoId}" in pausa`);
             known.clientVideoStatus = 'paused';

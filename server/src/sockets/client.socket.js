@@ -75,10 +75,17 @@ const generateClientId = () => `client-${crypto.randomBytes(9).toString('base64u
  * Asks a socket whether its page is still there.
  *
  * @param {IoSocket} target
- * @returns {Promise<boolean>} `true` if it acknowledged `presenceCheck` in time.
+ * @returns {Promise<boolean>} `true` if it acknowledged `presenceCheck` in
+ *   time. `false` as soon as it disconnects: until the new socket is
+ *   registered the screen counts as disconnected and misses play and pause.
  */
 const probePresence = (target) => new Promise((resolve) => {
-    target.timeout(PRESENCE_TIMEOUT_MS).emit('presenceCheck', (err) => resolve(!err));
+    const onDisconnect = () => resolve(false);
+    target.once('disconnect', onDisconnect);
+    target.timeout(PRESENCE_TIMEOUT_MS).emit('presenceCheck', (err) => {
+        target.off('disconnect', onDisconnect);
+        resolve(!err);
+    });
 });
 
 /**
@@ -164,8 +171,8 @@ module.exports = (io, socket) => {
             log.warn(`registerClient ignorato da ${socket.id}: ${result.error}`);
             return undefined;
         }
-        const { clientId, holder } = resolveClientId(result.value);
-        if (!holder) return completeRegistration(result.value, clientId);
+        const { clientId, holder, inUse } = resolveClientId(result.value);
+        if (!holder) return completeRegistration(result.value, clientId, inUse);
 
         socket.data.registering = true;
         return registerAfterProbe(result.value, holder).finally(() => { socket.data.registering = false; });
@@ -177,9 +184,10 @@ module.exports = (io, socket) => {
      * while disconnected.
      *
      * @param {import('../protocol').RegisterClientPayload} request - Validated payload.
-     * @returns {{ clientId: string|null, holder?: IoSocket }} `clientId` is
-     *   `null` if a new id is needed. With `holder`, the record is bound to that
-     *   other socket, which may or may not be alive.
+     * @returns {{ clientId: string|null, holder?: IoSocket, inUse?: boolean }}
+     *   `clientId` is `null` if a new id is needed, with `inUse` if that is
+     *   because another window has it. With `holder`, the record is bound to
+     *   that other socket, which may or may not be alive.
      */
     function resolveClientId({ suggestedId, clientSecret }) {
         if (!suggestedId) return { clientId: null };
@@ -188,7 +196,7 @@ module.exports = (io, socket) => {
         const isProtected = clientsService.hasClientSecret(suggestedId);
         if (isProtected && !clientsService.matchesClientSecret(suggestedId, clientSecret)) return { clientId: null };
         if (!clientsService.isClientIdAlreadyConnected(suggestedId)) return { clientId: suggestedId };
-        if (!isProtected) return { clientId: null };
+        if (!isProtected) return { clientId: null, inUse: true };
         // No holder if its socket is already gone: the record is free to take.
         return { clientId: suggestedId, holder: io.sockets.sockets.get(record.socketId) };
     }
@@ -207,11 +215,11 @@ module.exports = (io, socket) => {
             const alive = await probePresence(probed);
             // This socket left while waiting: register nothing.
             if (!socket.connected) return undefined;
-            const { clientId, holder: current } = resolveClientId(request);
+            const { clientId, holder: current, inUse } = resolveClientId(request);
             // No other socket holds it (any more): reattach, or new id.
-            if (!current) return completeRegistration(request, clientId);
-            if (current === probed) return completeRegistration(request, alive ? null : clientId);
-            if (probes >= MAX_PRESENCE_PROBES) return completeRegistration(request, null);
+            if (!current) return completeRegistration(request, clientId, inUse);
+            if (current === probed) return completeRegistration(request, alive ? null : clientId, alive);
+            if (probes >= MAX_PRESENCE_PROBES) return completeRegistration(request, null, true);
             probed = current;
         }
     }
@@ -222,9 +230,11 @@ module.exports = (io, socket) => {
      *
      * @param {import('../protocol').RegisterClientPayload} request - Validated payload.
      * @param {string|null} clientId - Id to use, or `null` to generate one.
+     * @param {boolean} [extraWindow] - The suggested id belongs to another open
+     *   window: the page must not save the new one over it.
      * @returns {void}
      */
-    function completeRegistration({ suggestedId, nickname, clientSecret }, clientId) {
+    function completeRegistration({ suggestedId, nickname, clientSecret }, clientId, extraWindow = false) {
         const clientIdToRegister = clientId || generateClientId();
         if (!clientId) {
             if (suggestedId) {
@@ -245,7 +255,7 @@ module.exports = (io, socket) => {
         // Nickname already used by another connected client: add a random suffix.
         if (clientsService.isNicknameInUse(finalNickname, clientIdToRegister)) {
             const suffix = `-${Math.floor(Math.random() * 1000)}`;
-            finalNickname = `${finalNickname.slice(0, protocol.MAX_LENGTH.nickname - suffix.length)}${suffix}`;
+            finalNickname = `${protocol.truncate(finalNickname, protocol.MAX_LENGTH.nickname - suffix.length)}${suffix}`;
             log.warn(`Nickname "${wantedNickname}" già in uso. Nuovo nickname: ${finalNickname}`);
         }
 
@@ -266,7 +276,6 @@ module.exports = (io, socket) => {
             log.warn(`Client ${clientIdToRegister}: il socket ${oldSocket.id} non risponde, sostituito da ${socket.id}`);
             oldSocket.conn.close(true);
         }
-        if (finalNickname !== nickname) socket.emit('nicknameUpdated', finalNickname);
         broadcastClientList(io);
 
         socket.emit('videoCommand', {
@@ -278,8 +287,11 @@ module.exports = (io, socket) => {
             opacity: clientCurrentState.opacity,
             videoDownloadStatus: clientCurrentState.videoDownloadStatus,
             downloadProgress: clientCurrentState.downloadProgress,
-            clientVideoStatus: clientCurrentState.clientVideoStatus
+            clientVideoStatus: clientCurrentState.clientVideoStatus,
+            extraWindow
         });
+        // After `updateState`: `extraWindow` tells the page where to save it.
+        if (finalNickname !== nickname) socket.emit('nicknameUpdated', finalNickname);
         log.info(`Inviato stato iniziale a ${clientIdToRegister} (${finalNickname}). Video: ${clientCurrentState.currentVideoFilename || 'Nessuno'}`);
     }
 

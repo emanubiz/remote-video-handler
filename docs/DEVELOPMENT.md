@@ -47,6 +47,8 @@ The two dev servers forward `/api`, `/videos` and `/socket.io` to `https://local
 $env:DEV_SERVER_URL='https://localhost:3100'; npm run dev:admin
 ```
 
+The certificate of that server is **not verified**, on another machine either: on a network you don't trust, someone could impersonate it and read what the pages send, `ADMIN_TOKEN` included.
+
 The dev servers listen on this machine only. To try a change on a phone or tablet, run `npm run build:all` and open the page from the HTTPS server.
 
 The builds target Chrome 64, Edge 79, Firefox 67 and Safari 12 (`vite.shared.mjs`). Vite converts the **syntax** only and adds no polyfills: before using a recent browser API, check that those versions have it.
@@ -148,13 +150,13 @@ Example: a `seek` command that moves every screen to a given second.
 npm test
 ```
 
-runs the unit tests, then the integration tests. Node 22.12+ is needed (Vitest).
+runs the unit tests, then the integration tests. The tests need a newer Node than the build: 22.22.2+, 24.15+ or 26+ (jsdom).
 
 ### Unit tests
 
 `npm run test:unit`: fast, run them while you work.
 
-- **Server**, [`server/test/unit/`](../server/test/unit), with the built-in Node test runner: `protocol`, `security`, `config`, `clients.service`, `videos.service`, `logger`, and the address mapping of the OSC bridge. [`helpers.js`](../server/test/unit/helpers.js) loads a module with a chosen environment from an empty folder, so your `.env` is never read.
+- **Server**, [`server/test/unit/`](../server/test/unit), with the built-in Node test runner: `protocol`, `security`, `config`, `clients.service`, `videos.service`, `state.store` (interrupted and failed writes included), `logger`, and the address mapping of the OSC bridge. [`helpers.js`](../server/test/unit/helpers.js) loads a module with a chosen environment from an empty folder, so your `.env` is never read.
 - **React apps**, `App.test.jsx` next to each `App.jsx`, with Vitest, Testing Library and jsdom. The server is replaced by [`test-utils/fake-socket.js`](../test-utils/fake-socket.js) and a fake `fetch`; the screen test also replaces the `<video>` methods, which jsdom does not implement.
 
 New server files named `*.test.js` in that folder and new `*.test.jsx` files in the apps are picked up automatically. Test what the user or the peer sees (messages sent, text on the page), not the internals.

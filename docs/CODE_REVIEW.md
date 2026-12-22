@@ -10,7 +10,7 @@ A dedicated **[security review](#security-review)** followed the first pass: its
 
 A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
 
-Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40.
+Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)** and two **[external reviews](#external-reviews)**.
 
 ## Baseline (before the changes)
 
@@ -294,3 +294,28 @@ Same branch: 216 unit tests, 138 for `server/src` and 78 for the two React apps 
 | `protocol.js` | An `adminCommand` whose `command` is an object such as `{ toString: 1 }` threw while the refusal was being written (caught, but logged as an error with its stack). | Refused with a normal warning. |
 
 **Verification:** `npm test` on Windows 11 (Node 24): 278 tests, 274 passed, 4 skipped (3 POSIX only, 1 needs the right to create symbolic links). Linux (WSL 2, Node 24), server unit tests only: 138 passed. To check that the tests notice mistakes, 34 single-line errors were put in the code one at a time (Windows): 32 were caught. The other two are the handling of symbolic links, whose test is the one skipped there, and a timer cleanup without visible effects.
+
+---
+
+<a id="external-reviews"></a>
+## External reviews
+
+Same branch, read by two other models (GPT Astra: 14 findings, Claude Mythos: 5, partly the same). All were confirmed in the code. Fixed:
+
+| Where | Problem | Fix |
+|-------|---------|-----|
+| `client.socket.js` | If the old socket closed during `presenceCheck`, the server still waited up to 2 s. In the meantime the screen counted as disconnected and lost a `play` or `pause`. | The wait ends as soon as the old socket closes. |
+| `client-webapp` | A second `/client` window saved its id and nickname over those of the screen, which at the next start came back as the other one. | An extra window keeps its own in `sessionStorage` (`extraWindow` in `updateState`). |
+| `client-webapp` | A video that failed while the server was down was never loaded again. | Loaded again at the reconnection, or by a command for the same video. |
+| `client-webapp` | With the browser storage full or blocked the screen did not register. | It works, and keeps its identity until the page is closed. |
+| `clients.service.js` | With no connected screen of that name, a command by nickname went to the oldest record. Since records survive a restart, that could be a screen replaced long before. | It goes to the one seen last. |
+| `clients.service.js` | Id and file name of the video could differ if a custom client reported only one of them. | Both are taken from the same video when the screen registers. |
+| `state.store.js` | A change made during the last write before the shutdown was lost. | Written too, unless the disk fails. |
+| `state.store.js` | A `savedAt` edited by hand into an object prevented the server from starting. | Counts as unknown. |
+| `client.socket.js` | The suffix of a nickname already in use could cut an emoji in half. | The whole emoji is dropped. |
+| Tests | Failed and interrupted writes, and the order of the videos by display name, were not really tested. | New `state.store.test.js`; the other tests corrected. |
+| Docs | Where playback restarts from, which clients are listed, Node version for the tests, end of `REACT_APP_SERVER_URL`. | Corrected. |
+
+**Left as they are:** the dev servers don't verify the certificate of `DEV_SERVER_URL` (development only, [documented](DEVELOPMENT.md#frontend-development)). Records of screens that never come back stay in the list, also after a restart, until `MAX_CLIENTS` is reached or `data/state.json` is deleted: removing them needs an expiry time or a button in the admin.
+
+**Verification:** `npm test` on Windows 11 (Node 24): 291 tests, 287 passed, 4 skipped (as above). Linux (WSL 2, Node 24), server unit and integration tests except `frontend.test.js`: 204 passed, none skipped. The tests of the code fixes were also run against the previous code, where they fail. **Not verified:** a real browser.

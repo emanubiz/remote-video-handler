@@ -418,6 +418,7 @@ module.exports = {
     MAX_LENGTH,
     isValidClientId,
     isOpacity,
+    truncate,
     normalizeNickname,
     validateRegisterClient,
     validateAdminCommand,

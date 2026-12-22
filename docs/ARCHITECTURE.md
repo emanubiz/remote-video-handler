@@ -80,8 +80,7 @@ sequenceDiagram
         S->>S: generate client-xxxxxxxxx
     end
     alt nickname used by a connected client
-        S->>S: nickname-NNN
-        S-->>C: nicknameUpdated "nickname-NNN"
+        S->>S: nickname-NNN (sent again as nicknameUpdated after updateState)
     end
     S->>S: registerClient(): new record (first video, paused, opacity 1)<br/>or reattach existing record
     S-->>A: clientListUpdate (broadcast)
@@ -144,9 +143,9 @@ While the bridge is not connected to the server it **drops** the OSC commands it
 
 ### 4. Disconnection and reconnection
 
-When a socket closes, the server marks the client `Disconnesso` and clears its `socketId`, keeping the record. When the screen reconnects with the same `suggestedId`, the record is reattached and the client receives `updateState` with the stored video, opacity and playback status: if that says `playing`, playback starts as soon as the video is loaded (from the beginning of the file). The screen then reports its catalog status again.
+When a socket closes, the server marks the client `Disconnesso` and clears its `socketId`, keeping the record. When the screen reconnects with the same `suggestedId`, the record is reattached and the client receives `updateState` with the stored video, opacity and playback status: if that says `playing`, playback starts as soon as the video is loaded. A page that stayed open with that video loaded goes on from where it is; a reloaded page, or a video that failed in the meantime, starts from the beginning of the file. The screen then reports its catalog status again.
 
-A dropped network is noticed by the server only after up to about 45 s (ping interval + timeout), so a screen often comes back while its record is still *Connesso*. To get it back it presents its `clientSecret`; the server then asks the old socket for a sign of life (`presenceCheck`, 2 s). No answer: the record moves to the new socket with its video, opacity, playback status and nickname, and the old connection is closed. An answer means it is another open window of the same browser (windows share `localStorage`): it is left alone and the new one gets its own id. The rules are in [PROTOCOL.md](PROTOCOL.md#registerclient).
+A dropped network is noticed by the server only after up to about 45 s (ping interval + timeout), so a screen often comes back while its record is still *Connesso*. To get it back it presents its `clientSecret`; the server then asks the old socket for a sign of life (`presenceCheck`, 2 s). No answer: the record moves to the new socket with its video, opacity, playback status and nickname, and the old connection is closed. An answer means it is another open window of the same browser (windows share `localStorage`): it is left alone and the new one gets its own id, kept in `sessionStorage` until it is closed. The rules are in [PROTOCOL.md](PROTOCOL.md#registerclient).
 
 Screens and the bridge retry the connection forever, with a growing delay (up to 10 s for screens, 15 s for the bridge).
 
@@ -189,12 +188,12 @@ Other state:
 
 - **Video list**: not cached; the folder is read on every request, registration and video command.
 - **OSC bridge**: the current target (`currentTarget`) and the last client list.
-- **Client webapp**: `clientId`, `nickname` and `clientSecret` in `localStorage`.
+- **Client webapp**: `clientId`, `nickname` and `clientSecret` in `localStorage`; an extra window keeps its own `clientId` and `nickname` in `sessionStorage`. If the browser blocks the storage the screen works, but is a new one every time the page is opened.
 
 ## Current limits
 
 - **No time synchronisation**: each screen executes a command when it arrives. Network latency, decoding and loading times differ, so screens start at slightly different moments and drift during long videos. Sprint B of the [roadmap](ROADMAP.md) addresses this.
-- **Playback position is not kept**: after a reconnection or a server restart a screen gets its video back, but from the beginning of the file.
+- **Playback position is not kept**: the server does not know it. A reloaded screen gets its video back, but from the beginning of the file; screens that stayed open go on from where they are, so after a reconnection they may not be aligned.
 - **Authentication is opt-in**: without `ADMIN_TOKEN` anyone on the network can open `/admin`; OSC is never authenticated (it can only be restricted by sender IP or bound to localhost). See [DEPLOYMENT.md](DEPLOYMENT.md#on-a-shared-network).
 - **Screens are not authenticated**: anyone on the network can register as a screen and download the videos. The id of a screen, though, can be reused only with its secret.
 - **No offline caching**: there is no service worker, so videos are streamed from the server (cached by the browser for 1 hour). The status shown as "Catalogo video" (field `videoDownloadStatus`) only means the video list was fetched.

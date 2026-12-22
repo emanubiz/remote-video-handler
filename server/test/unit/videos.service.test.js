@@ -36,6 +36,11 @@ describe('listing', () => {
         // before "Aa", and case does not matter.
         const { service } = setup(['Zeta.mp4', 'beta.mp4', 'aa.webm', 'a_z.mov']);
         assert.deepEqual(names(service.listVideosSync()), ['a_z.mov', 'aa.webm', 'beta.mp4', 'Zeta.mp4']);
+
+        // "Intro" comes before "Intro Loop", but "intro_" before "intro.".
+        const files = ['intro.mp4', 'intro_loop.mp4'];
+        assert.deepEqual([...files].sort((a, b) => a.localeCompare(b)), ['intro_loop.mp4', 'intro.mp4']);
+        assert.deepEqual(names(setup(files).service.listVideosSync()), files);
     });
 
     test('the synchronous and asynchronous lists are the same', async () => {

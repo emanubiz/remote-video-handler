@@ -106,7 +106,8 @@ async function until(check, timeout = 5000) {
  */
 async function openScreen(url, { answers = true } = {}) {
     const socket = await connect(url);
-    const screen = { socket, commands: [], probes: 0, disconnectReason: null };
+    const screen = { socket, commands: [], events: [], probes: 0, disconnectReason: null };
+    socket.onAny(event => screen.events.push(event));
     socket.on('videoCommand', command => screen.commands.push(command));
     socket.on('presenceCheck', (ack) => { screen.probes++; if (answers) ack(); });
     socket.on('disconnect', (reason) => { screen.disconnectReason = reason; });
@@ -171,6 +172,7 @@ describe('reconnection (CR-10)', () => {
         assert.equal(back.state.videoFilename, 'b.mp4');
         assert.equal(back.state.opacity, 0.4);
         assert.equal(back.state.clientVideoStatus, 'playing');
+        assert.equal(back.state.extraWindow, false);
 
         await until(() => dead.disconnectReason);
         // A transport close, after which a real page reconnects by itself.
@@ -195,6 +197,11 @@ describe('reconnection (CR-10)', () => {
         assert.equal(first.probes, 1);
         assert.notEqual(second.id, first.id);
         assert.match(second.state.nickname, /^Finestra-\d+$/);
+        // The page must know it before saving the nickname.
+        assert.equal(first.state.extraWindow, false);
+        assert.equal(second.state.extraWindow, true);
+        await until(() => second.events.includes('nicknameUpdated'));
+        assert.ok(second.events.indexOf('videoCommand') < second.events.indexOf('nicknameUpdated'));
         const record = await findClient(server.url, first.id);
         assert.equal(record.socketId, first.socket.id);
         assert.equal(record.nickname, 'Finestra');
@@ -212,6 +219,8 @@ describe('reconnection (CR-10)', () => {
             for (const clientSecret of attempts) {
                 const other = await register(server.url, { nickname: 'Intruso', suggestedId: owner.id, clientSecret });
                 assert.notEqual(other.id, owner.id, `secret ${clientSecret}, connected ${connected}`);
+                // Not an extra window: the id it had is lost, the new one replaces it.
+                assert.equal(other.state.extraWindow, false);
                 other.socket.close();
             }
         }
@@ -295,14 +304,25 @@ describe('reconnection (CR-10)', () => {
         assert.equal(dead.disconnectReason, null);
     });
 
-    test('a record that disconnects during the probe is reattached', async () => {
+    test('a nickname already in use is never cut in the middle of an emoji', async () => {
+        const nickname = `x${'\u{1F600}'.repeat(31)}`;
+        await register(server.url, { nickname });
+        const { state } = await register(server.url, { nickname });
+        assert.match(state.nickname, /-\d+$/);
+        assert.ok(state.nickname.length <= 64);
+        assert.ok(state.nickname.isWellFormed(), state.nickname);
+    });
+
+    test('a record that disconnects during the probe is reattached at once', async () => {
         const clientSecret = newSecret();
         const dead = await register(server.url, { nickname: 'Caduto', clientSecret }, { answers: false });
         const back = await openScreen(server.url);
         back.socket.emit('registerClient', { nickname: 'Caduto', suggestedId: dead.id, clientSecret });
         await until(() => dead.probes === 1);
         dead.socket.close();
-        const state = await until(() => back.commands[0]);
+        // Without waiting for the timeout of the probe: in the meantime the
+        // screen would miss play and pause.
+        const state = await until(() => back.commands[0], 1000);
         assert.equal(state.clientId, dead.id);
         assert.equal(state.nickname, 'Caduto');
         assert.equal((await findClient(server.url, dead.id)).status, 'Connesso');

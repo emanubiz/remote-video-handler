@@ -40,7 +40,7 @@ Then:
 - The admin shows `playing` only when the browser really started playback (the screen reports it from the `<video>` `playing` event). If `play()` is refused, the screen reports `paused` and shows the browser's message in its overlay.
 - `Errore caricamento video (codice N)` in the overlay (admin: `unknown`): the file could not be loaded or decoded. Check that it still exists on the server, and its format (below).
 - A screen in a **hidden tab** does not report playback changes: what the admin shows for it may be out of date until the page is visible again.
-- A screen that **reloads or reconnects** gets its video back and resumes playing by itself if it was playing, from the beginning of the file.
+- A screen that **reloads or reconnects** gets its video back and resumes playing by itself if it was playing: from the beginning of the file after a reload or if the video had failed, otherwise it goes on from where it is.
 - **Format:** `.mov` (ProRes/HEVC) often doesn't play in Chrome/Android. Re-encode to H.264 MP4:
   ```bash
   ffmpeg -i input.mov -c:v libx264 -pix_fmt yuv420p -profile:v high -crf 20 -movflags +faststart -an output.mp4

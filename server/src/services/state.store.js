@@ -103,7 +103,8 @@ async function load(filePath) {
     if (!data || data.version !== VERSION || !Array.isArray(data.clients)) {
         return setAside(filePath, 'di versione o struttura sconosciuta');
     }
-    const savedAt = Date.parse(data.savedAt);
+    // `Date.parse` throws on an object that can't be converted to text.
+    const savedAt = typeof data.savedAt === 'string' ? Date.parse(data.savedAt) : NaN;
     return { clients: data.clients, savedAt: Number.isNaN(savedAt) ? null : savedAt, writable: true };
 }
 
@@ -134,7 +135,8 @@ async function writeAtomic(filePath, content) {
 /**
  * @typedef {object} StateWriter
  * @property {() => void} schedule - Call after a change: writes within the delay.
- * @property {() => Promise<void>} flush - Writes any pending change now.
+ * @property {() => Promise<void>} flush - Writes any pending change now,
+ *   including those made while it writes. Gives up if a write fails.
  */
 
 /**
@@ -204,8 +206,11 @@ function createWriter(filePath, snapshot, { delayMs = WRITE_DELAY_MS } = {}) {
             arm();
         },
         async flush() {
-            while (writing) await writing;
-            if (dirty) await run();
+            // Again if something changed during the write, but not if it failed.
+            do {
+                while (writing) await writing;
+                if (dirty) await run();
+            } while (dirty && !failing);
         },
     };
 }

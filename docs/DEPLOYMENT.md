@@ -102,12 +102,12 @@ What remains possible for someone on the same network even with all of the above
 
 ### During the show
 
-- Screens that reload or reconnect get their video, opacity and play/pause state back by themselves; playback restarts from the beginning of the file (there is no position sync yet). They retry the connection for as long as it takes, so a screen left on "Disconnesso" needs no action once the network is back.
+- Screens that reload or reconnect get their video, opacity and play/pause state back by themselves. A reloaded page restarts the file from the beginning, one that stayed open goes on from where it is (there is no position sync yet). They retry the connection for as long as it takes, so a screen left on "Disconnesso" needs no action once the network is back.
 - The dashboard shows *Server: Connesso / Disconnesso* at the top; while disconnected its controls are disabled instead of silently doing nothing.
 - OSC cues sent while the bridge is disconnected from the server are **dropped**, not replayed later: check the bridge log if a cue had no effect.
 - Keep the admin open in one tab only: several admins work, but each one sends its own commands.
 - Watch the server log for `WARN` lines (rejected commands, unknown videos or targets, refused origins, wrong admin tokens, dropped events).
-- Avoid restarting the server during playback: the assignments are saved (`data/state.json`) and the screens come back on their own with the same video, opacity and play/pause state, but playback restarts from the beginning of the file. After a crash or a power cut the changes of the last half second or so may be missing.
+- Avoid restarting the server during playback: the assignments are saved (`data/state.json`) and the screens come back on their own with the same video, opacity and play/pause state, but a video that runs out of buffer while the server is down fails and restarts from the beginning, so the screens may no longer be aligned. After a crash or a power cut the changes of the last half second or so may be missing.
 - To start a new show from scratch, stop the server and delete `data/state.json`: the screens start again from the first video, paused.
 
 ### Known limits

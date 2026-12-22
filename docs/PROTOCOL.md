@@ -73,7 +73,7 @@ Server behaviour:
 
 0. A socket can register **one** client: further `registerClient` events on the same socket are ignored.
 1. The id is chosen (table below). A new one is random: `client-xxxxxxxxxxxx`.
-2. If `nickname` is used by **another** connected client, a random suffix is added (`Schermo 1-482`) and `nicknameUpdated` is sent. A takeover keeps the nickname of the record.
+2. If `nickname` is used by **another** connected client, a random suffix is added (`Schermo 1-482`) and `nicknameUpdated` is sent, after `updateState`. A takeover keeps the nickname of the record.
 3. The record is created (first video alphabetically, `paused`, opacity `1`) or re-attached. If the registry is full (`MAX_CLIENTS`) the oldest disconnected record is dropped; if every record is connected the registration is refused and the server closes that connection (`WARN` in the log).
 4. `clientListUpdate` is sent to the admins and `videoCommand` with `command: 'updateState'` is sent to the screen.
 
@@ -144,7 +144,7 @@ The update is **partial**: fields that are not sent keep their value. The bundle
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `targetClientId` | `string` | A `clientId`, a nickname, or `'all'`. Required, max 128 characters. A nickname resolves to the **connected** screen with that name; only if none is connected, to the first disconnected record with it. |
+| `targetClientId` | `string` | A `clientId`, a nickname, or `'all'`. Required, max 128 characters. A nickname resolves to the **connected** screen with that name; only if none is connected, to the disconnected record with it that was seen last. |
 | `command` | `string` | `play`, `pause`, `changeVideo`, `changeVideoAndPlay`, `setOpacity`. |
 | `videoId` | `string \| null` | Video id or file name, for `changeVideo*`. Looked up in the real video list: with an unknown id (or a path such as `../x`) the **whole command is ignored** with a `WARN`: no state changes and no `videoCommand` is sent. |
 | `opacity` | `number \| null` | Required for `setOpacity`, between 0 and 1. |
@@ -185,6 +185,7 @@ Every connected target receives a `videoCommand`; then `clientListUpdate` is sen
 | `clientVideoStatus` | `string` | Expected playback status |
 | `clientId` | `string` | `updateState` only: the assigned id |
 | `nickname` | `string` | `updateState` only: the assigned nickname |
+| `extraWindow` | `boolean` | `updateState` only: `true` if the suggested id belongs to another open window, so this one got a new id. The bundled client then keeps id and nickname in `sessionStorage`, leaving those of the screen in `localStorage` alone |
 | `videoDownloadStatus`, `downloadProgress` | | `updateState` only |
 
 ```json
@@ -201,6 +202,8 @@ How the client applies it:
 | `play` / `pause` | `video.play()` / `video.pause()`. A `play` that arrives while the video is still loading starts it on `loadeddata`; a `pause` cancels a pending autoplay |
 | `setOpacity` | Sets the page opacity (only if 0..1 and different) |
 
+If the loaded video had failed (server down, network drop), `updateState`, `play` and both `changeVideo*` for the same video load it again, from the beginning.
+
 If the browser refuses `play()` (autoplay policy) or the file can't be loaded, the screen shows the error in its overlay and reports it (see [`clientStatusUpdate`](#clientstatusupdate)).
 
 ### `nicknameUpdated`
@@ -209,7 +212,7 @@ If the browser refuses `play()` (autoplay policy) or the file can't be loaded, t
 
 ### `clientListUpdate`
 
-**Server -> admin sockets** (or only the sender after `requestAdminStateSync`). Without `ADMIN_TOKEN` every socket is an admin, so everyone receives it. Payload: `ClientState[]`, every client seen since the server started (up to `MAX_CLIENTS`). Sent after each registration, status report, admin command and disconnection.
+**Server -> admin sockets** (or only the sender after `requestAdminStateSync`). Without `ADMIN_TOKEN` every socket is an admin, so everyone receives it. Payload: `ClientState[]`, every known client, including those restored from `STATE_FILE` (up to `MAX_CLIENTS`). Sent after each registration, status report, admin command and disconnection.
 
 ### `videoListUpdate`
 
@@ -244,7 +247,7 @@ curl -k https://localhost:3000/api/videos
 
 ### `GET /api/clients`
 
-All clients seen since the server started, connected or not (same data as `clientListUpdate`).
+All known clients, connected or not, including those restored from `STATE_FILE` (same data as `clientListUpdate`).
 
 ```bash
 curl -k https://localhost:3000/api/clients

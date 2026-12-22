@@ -105,7 +105,7 @@ The React apps are built by Vite. The settings shared by both are in `vite.share
 
 | Variable / setting | Where | Default | Description |
 |--------------------|-------|---------|-------------|
-| `DEV_SERVER_URL` | shell environment (not `.env`) when running `npm run dev`, `dev:client` or `dev:admin` | `https://localhost:3000` | Server the Vite dev servers forward `/api`, `/videos` and `/socket.io` to. Not used by the builds. It replaces `REACT_APP_SERVER_URL`. |
+| `DEV_SERVER_URL` | shell environment (not `.env`) when running `npm run dev`, `dev:client` or `dev:admin` | `https://localhost:3000` | Server the Vite dev servers forward `/api`, `/videos` and `/socket.io` to. Its certificate is not verified. Not used by the builds: the pages always connect to the server they are opened from. It replaces `REACT_APP_SERVER_URL`, which has no effect any more, not even in a build. |
 | `base` | `client-webapp/vite.config.mjs` | `/client/` | Base path of the client build. Must match the `/client` route of the server. |
 | `base` | `admin-frontend/vite.config.mjs` | `/admin/` | Base path of the admin build. |
 | `port` | the two `vite.config.mjs` | `5173` client, `5174` admin | Ports of the dev servers. |

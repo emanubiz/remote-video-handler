@@ -98,6 +98,14 @@ describe('registration', () => {
         assert.deepEqual([moved.currentVideoFilename, moved.clientVideoStatus], ['c.mp4', 'paused']);
     });
 
+    test('id and file name of the video are always of the same video', () => {
+        const { service } = setup();
+        service.registerClient('client-1', 's1', 'uno');
+        service.updateClientStatus('client-1', { currentVideoId: 'b.mp4' });
+        const back = service.registerClient('client-1', 's2', 'uno');
+        assert.deepEqual([back.currentVideoId, back.currentVideoFilename], ['b.mp4', 'b.mp4']);
+    });
+
     test('knows which ids and nicknames are held by connected screens', () => {
         const { service } = threeScreens();
         assert.equal(service.isClientIdAlreadyConnected('client-1'), true);
@@ -222,6 +230,25 @@ describe('admin commands', () => {
         service.registerClient('client-1', 's1', 'uno');
         service.registerClient('client-2', 's2', 'client-1');
         assert.deepEqual(ids(service.handleAdminCommand('client-1', 'play', null, null)), ['client-1']);
+    });
+
+    test('a nickname shared by old records means the connected screen, or the last one seen', (t) => {
+        t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+        const { service } = setup();
+        const target = () => ids(service.handleAdminCommand('Palco', 'changeVideo', 'b.mp4', null));
+        for (const n of [1, 2, 3]) service.registerClient(`client-${n}`, `s${n}`, 'Palco');
+        service.disconnectClient('s1');
+        t.mock.timers.tick(1000);
+        service.disconnectClient('s3');
+        assert.deepEqual(target(), ['client-2'], 'connected');
+        t.mock.timers.tick(1000);
+        service.disconnectClient('s2');
+        assert.deepEqual(target(), ['client-2'], 'last seen, neither the first nor the last record');
+
+        // After a restart too.
+        const restarted = setup().service;
+        restarted.restoreClients(service.exportClients(), 9000);
+        assert.deepEqual(ids(restarted.handleAdminCommand('Palco', 'changeVideo', 'b.mp4', null)), ['client-2']);
     });
 
     test('an unknown target changes nothing', () => {

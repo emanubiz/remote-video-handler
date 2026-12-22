@@ -19,6 +19,7 @@ let media;
 
 beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     sockets.length = 0;
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(VIDEOS)));
     vi.stubGlobal('alert', vi.fn());
@@ -179,6 +180,46 @@ describe('registration', () => {
         expect(emitted(socket, 'registerClient').at(-1)[0])
             .toEqual({ suggestedId: 'client-new', nickname: 'Schermo 1-42', clientSecret: secret });
         expect(sockets).toHaveLength(1);
+    });
+
+    test('an extra window keeps its own identity and leaves the screen\'s alone', async () => {
+        const { socket, view } = await start();
+        await command(socket, 'updateState', { clientId: 'client-extra', nickname: 'Schermo 1-42', extraWindow: true });
+        await server(socket, 'nicknameUpdated', 'Schermo 1-42');
+        // A later registration of the same window is not marked any more.
+        await command(socket, 'updateState', { clientId: 'client-extra2', nickname: 'Schermo 1-43', extraWindow: false });
+        expect(localStorage.getItem('clientId')).toBe('client-abc');
+        expect(localStorage.getItem('nickname')).toBe('Schermo 1');
+        view.unmount();
+
+        // Reloaded, it is still the extra window.
+        const reloaded = await start();
+        expect(emitted(reloaded.socket, 'registerClient')[0][0])
+            .toMatchObject({ suggestedId: 'client-extra2', nickname: 'Schermo 1-43' });
+        reloaded.view.unmount();
+
+        // Closed (its sessionStorage ends), the next one is the screen.
+        sessionStorage.clear();
+        const next = await start();
+        expect(emitted(next.socket, 'registerClient')[0][0])
+            .toMatchObject({ suggestedId: 'client-abc', nickname: 'Schermo 1' });
+    });
+
+    test('works with the browser storage blocked, keeping its identity until closed', async () => {
+        const blocked = () => { throw new DOMException('blocked', 'SecurityError'); };
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+        render(<App />);
+        fireEvent.change(screen.getByPlaceholderText('Es: Il tuo nickname'), { target: { value: 'Palco' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Connetti' }));
+        const socket = sockets.at(-1);
+        await act(async () => { socket.open(); });
+        await command(socket, 'updateState', { clientId: 'client-new', nickname: 'Palco' });
+        await act(async () => { socket.drop(); });
+        await act(async () => { socket.open(); });
+        const [[first], [again]] = emitted(socket, 'registerClient');
+        expect(first.clientSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(again).toEqual({ suggestedId: 'client-new', nickname: 'Palco', clientSecret: first.clientSecret });
     });
 
     test('a connection error is shown', async () => {
@@ -401,6 +442,30 @@ describe('what the <video> reports', () => {
         expect(reports(socket)).toEqual([{ clientVideoStatus: 'unknown', error: message }]);
         await command(socket, 'changeVideo', { videoId: 'b.mp4', videoFilename: 'b.mp4' });
         expect(screen.queryByText(message)).toBeNull();
+    });
+
+    test('a video that failed is loaded again by a reconnection or by a command for the same video', async () => {
+        const cases = [
+            ['updateState', 'playing', true],
+            ['updateState', 'paused', false],
+            ['play', 'playing', true],
+            ['changeVideoAndPlay', 'playing', true],
+            ['changeVideo', 'paused', false],
+        ];
+        for (const [name, clientVideoStatus, plays] of cases) {
+            const { socket, view } = await loaded();
+            Object.defineProperty(video(), 'error', { value: { code: 2 }, configurable: true });
+            await act(async () => { fireEvent.error(video()); });
+            await command(socket, name, { clientVideoStatus });
+            expect(media.load, name).toHaveBeenCalledTimes(1);
+            expect(media.play, name).not.toHaveBeenCalled();
+            expect(screen.queryByText(/Errore caricamento video/), name).toBeNull();
+
+            Object.defineProperty(video(), 'error', { value: null, configurable: true });
+            await loadedData();
+            expect(!video().paused, name).toBe(plays);
+            view.unmount();
+        }
     });
 
     test('a refused play() is shown and reported, never as "playing"', async () => {

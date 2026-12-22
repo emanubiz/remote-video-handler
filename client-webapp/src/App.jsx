@@ -27,18 +27,64 @@ import './App.css';
 const SERVER_URL = window.location.origin;
 
 /**
+ * @param {'localStorage'|'sessionStorage'} area
+ * @param {string} key
+ * @returns {string|null} `null` also if the browser blocks the storage.
+ */
+function readStored(area, key) {
+    try {
+        return window[area].getItem(key);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Saves a value. If the storage is full or blocked the screen still works, but
+ * forgets the value when the page is closed.
+ *
+ * @param {'localStorage'|'sessionStorage'} area
+ * @param {string} key
+ * @param {string} value
+ * @returns {void}
+ */
+function store(area, key, value) {
+    try {
+        window[area].setItem(key, value);
+    } catch (err) {
+        console.warn(`[CLIENT] Impossibile salvare "${key}" nel browser:`, err);
+    }
+}
+
+/**
+ * The identity of this window. The screen's own is in localStorage, shared by
+ * all the windows of the browser; that of an extra window, opened while the
+ * screen is running, is in sessionStorage and ends with it.
+ *
+ * @returns {{ area: 'localStorage'|'sessionStorage', clientId: string|null, nickname: string|null }}
+ */
+function loadIdentity() {
+    const area = readStored('sessionStorage', 'clientId') ? 'sessionStorage' : 'localStorage';
+    return {
+        area,
+        clientId: readStored(area, 'clientId') || null,
+        nickname: readStored(area, 'nickname') || readStored('localStorage', 'nickname') || null,
+    };
+}
+
+/**
  * The secret that lets this screen reclaim its id after a network drop.
  * Created once and kept in localStorage.
  *
  * @returns {string} 32 random bytes, base64url.
  */
-function getClientSecret() {
-    let secret = localStorage.getItem('clientSecret');
+function loadClientSecret() {
+    let secret = readStored('localStorage', 'clientSecret');
     if (!secret) {
         const bytes = window.crypto.getRandomValues(new Uint8Array(32));
         secret = window.btoa(String.fromCharCode(...bytes))
             .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        localStorage.setItem('clientSecret', secret);
+        store('localStorage', 'clientSecret', secret);
     }
     return secret;
 }
@@ -52,6 +98,8 @@ function getClientSecret() {
  * @property {'playing'|'paused'|'ended'|'unknown'} [clientVideoStatus]
  * @property {string} [clientId] - `updateState` only.
  * @property {string} [nickname] - `updateState` only.
+ * @property {boolean} [extraWindow] - `updateState` only: the saved id belongs
+ *   to another open window, this one got its own.
  */
 
 /**
@@ -69,8 +117,7 @@ function getClientSecret() {
  * @returns {JSX.Element}
  */
 function App() {
-    const initialClientId = localStorage.getItem('clientId') || null;
-    const initialNickname = localStorage.getItem('nickname') || null;
+    const [{ area: initialArea, clientId: initialClientId, nickname: initialNickname }] = useState(loadIdentity);
 
     const [clientId, setClientId] = useState(initialClientId);
     const [nickname, setNickname] = useState(initialNickname);
@@ -89,6 +136,9 @@ function App() {
     const socketRef = useRef(null);
     const shouldAutoplayAfterLoad = useRef(false);
 
+    /** Where id and nickname are saved, see {@link loadIdentity}. */
+    const identityAreaRef = useRef(initialArea);
+    const clientSecretRef = useRef(null);
     const clientIdRef = useRef(initialClientId);
     const nicknameRef = useRef(initialNickname);
     const currentVideoIdRef = useRef(null);
@@ -140,6 +190,21 @@ function App() {
                 });
         }
     }, [emitStatusUpdate]);
+
+    /**
+     * Loads the current video again if it had failed (server down, network
+     * drop): by itself the `<video>` never retries. Playback, if wanted, starts
+     * from `handleLoadedData`.
+     *
+     * @returns {boolean} `true` if it is being loaded again.
+     */
+    const reloadIfFailed = useCallback(() => {
+        const video = videoRef.current;
+        if (!video || !video.error) return false;
+        setMediaError(null);
+        video.load();
+        return true;
+    }, []);
 
     /**
      * Requests fullscreen on the whole document (with vendor fallbacks).
@@ -213,10 +278,12 @@ function App() {
         socket.on('connect', () => {
             console.log('[CLIENT] Connesso al server Socket.IO');
             setStatus('Connesso');
+            // Kept in memory too, in case it can't be saved.
+            if (!clientSecretRef.current) clientSecretRef.current = loadClientSecret();
             socket.emit('registerClient', {
                 suggestedId: clientIdRef.current,
                 nickname: nicknameRef.current,
-                clientSecret: getClientSecret(),
+                clientSecret: clientSecretRef.current,
             });
         });
 
@@ -241,7 +308,7 @@ function App() {
             console.log(`[CLIENT] Nickname aggiornato dal server: ${newNickname}`);
             nicknameRef.current = newNickname;
             setNickname(newNickname);
-            localStorage.setItem('nickname', newNickname);
+            store(identityAreaRef.current, 'nickname', newNickname);
         });
 
         /**
@@ -250,18 +317,21 @@ function App() {
          *
          * @param {VideoCommand} payload
          */
-        socket.on('videoCommand', ({ command, videoId, videoFilename, opacity: newOpacity, clientVideoStatus: newVideoStatus, clientId: assignedClientId, nickname: assignedNickname }) => {
+        socket.on('videoCommand', ({ command, videoId, videoFilename, opacity: newOpacity, clientVideoStatus: newVideoStatus, clientId: assignedClientId, nickname: assignedNickname, extraWindow }) => {
+            // From now on, also after a reconnection: never back to the shared one.
+            if (extraWindow) identityAreaRef.current = 'sessionStorage';
+
             if (assignedClientId && assignedClientId !== clientIdRef.current) {
                 clientIdRef.current = assignedClientId;
                 setClientId(assignedClientId);
-                localStorage.setItem('clientId', assignedClientId);
+                store(identityAreaRef.current, 'clientId', assignedClientId);
                 console.log(`[CLIENT] Assegnato/Aggiornato ID dal server: ${assignedClientId}`);
             }
 
-            if (assignedNickname && assignedNickname !== nicknameRef.current) {
+            if (assignedNickname && (extraWindow || assignedNickname !== nicknameRef.current)) {
                 nicknameRef.current = assignedNickname;
                 setNickname(assignedNickname);
-                localStorage.setItem('nickname', assignedNickname);
+                store(identityAreaRef.current, 'nickname', assignedNickname);
                 console.log(`[CLIENT] Assegnato/Aggiornato Nickname dal server: ${assignedNickname}`);
             }
 
@@ -286,7 +356,7 @@ function App() {
                             currentVideoFilename: videoFilename,
                             clientVideoStatus: 'paused',
                         });
-                    } else if (videoRef.current && !videoRef.current.paused) {
+                    } else if (!reloadIfFailed() && videoRef.current && !videoRef.current.paused) {
                         videoRef.current.pause();
                     } else {
                         emitStatusUpdate({ clientVideoStatus: 'paused' });
@@ -301,7 +371,7 @@ function App() {
                             currentVideoId: videoId,
                             currentVideoFilename: videoFilename,
                         });
-                    } else if (videoRef.current) {
+                    } else if (videoRef.current && !reloadIfFailed()) {
                         if (videoRef.current.paused) {
                             attemptPlay('changeVideoAndPlay');
                         } else {
@@ -312,7 +382,7 @@ function App() {
 
                 case 'play':
                     shouldAutoplayAfterLoad.current = true;
-                    if (videoRef.current) {
+                    if (videoRef.current && !reloadIfFailed()) {
                         attemptPlay('play');
                     }
                     break;
@@ -339,6 +409,7 @@ function App() {
                     if (videoId !== undefined && videoFilename !== undefined && !isSameVideo) {
                         updateVideoState(videoId, videoFilename);
                     }
+                    const reloading = isSameVideo && reloadIfFailed();
                     if (typeof newOpacity === 'number' && newOpacity >= 0 && newOpacity <= 1 && newOpacity !== opacityRef.current) {
                         opacityRef.current = newOpacity;
                         setOpacity(newOpacity);
@@ -348,7 +419,7 @@ function App() {
                         shouldAutoplayAfterLoad.current = true;
                         // If the same video is already loaded, start immediately;
                         // otherwise `handleLoadedData` will trigger playback.
-                        if (isSameVideo && videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.paused) {
+                        if (isSameVideo && !reloading && videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.paused) {
                             attemptPlay('updateState');
                         }
                     } else if (newVideoStatus === 'paused') {
@@ -378,7 +449,7 @@ function App() {
             socket.disconnect();
             socketRef.current = null;
         };
-    }, [isRegistered, preloadVideos, emitStatusUpdate, attemptPlay]);
+    }, [isRegistered, preloadVideos, emitStatusUpdate, attemptPlay, reloadIfFailed]);
 
     // Loads the new source into the <video> whenever the file name changes.
     useEffect(() => {
@@ -437,7 +508,7 @@ function App() {
             const finalNickname = pendingNickname.trim();
             nicknameRef.current = finalNickname;
             setNickname(finalNickname);
-            localStorage.setItem('nickname', finalNickname);
+            store('localStorage', 'nickname', finalNickname);
             setIsRegistered(true);
         } else {
             alert('Per favore, inserisci un nickname.');

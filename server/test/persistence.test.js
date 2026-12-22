@@ -344,7 +344,9 @@ describe('persistence across restarts (CR-31)', () => {
         assert.equal(left.length, 3);
     });
 
-    test('killing the server during a stream of changes always leaves a parseable file', async () => {
+    // A write interrupted halfway is in `unit/state.store.test.js`: here the
+    // kill almost never lands on one.
+    test('a stream of changes does not postpone the writes, and the server restarts after a kill', async () => {
         const dir = makeDir();
         const clientSecret = newSecret();
         let suggestedId = null;
@@ -390,15 +392,20 @@ describe('persistence across restarts (CR-31)', () => {
         assert.match(server.output(), /Persistenza dello stato disattivata/);
     });
 
-    test('a STATE_FILE that cannot be written does not stop the server', async () => {
+    test('a STATE_FILE that cannot be written does not stop the server, and is written as soon as it can', async () => {
         const dir = makeDir();
-        fs.writeFileSync(path.join(dir, 'data'), 'a file where the folder should be');
         const server = await startServer(dir);
+        // After the start, or on Linux persistence would be off altogether.
+        fs.writeFileSync(path.join(dir, 'data'), 'a file where the folder should be');
         await register(server.url, { nickname: 'Primo' });
+        await until(() => /Salvataggio dello stato fallito/.test(server.output()));
         await sleep(stateStore.WRITE_DELAY_MS * 3);
-        await register(server.url, { nickname: 'Secondo' });
+        const second = await register(server.url, { nickname: 'Secondo' });
         assert.equal((await getClients(server.url)).length, 2);
-        assert.ok(server.output().match(/ERROR \[STATE\]/g).length <= 2, 'not logged at every attempt');
+        assert.equal(server.output().match(/ERROR \[STATE\]/g).length, 1, 'not logged at every attempt');
+
+        fs.rmSync(path.join(dir, 'data'));
+        await saved(dir, second.id);
     });
 
     test('a STATE_FILE inside a served folder is refused', async () => {
