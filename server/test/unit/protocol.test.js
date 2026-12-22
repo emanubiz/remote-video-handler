@@ -216,11 +216,18 @@ describe('validateStoredClient', () => {
         clientVideoStatus: 'paused',
         disconnectedAt: 1000,
         secretHash: 'ab'.repeat(32),
+        assigned: true,
     };
 
     test('returns a copy with the known fields only', () => {
         const result = validateStoredClient({ ...record, socketId: 'x', status: 'Connesso' });
         assert.deepEqual(result, { ok: true, value: record });
+    });
+
+    test('`assigned` is false if missing (older files) or not a boolean', () => {
+        for (const assigned of [undefined, null, 1, 'true', {}]) {
+            assert.equal(validateStoredClient({ ...record, assigned }).value.assigned, false);
+        }
     });
 
     test('accepts null video, disconnectedAt and secretHash, and the boundaries', () => {

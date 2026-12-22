@@ -74,6 +74,23 @@ describe('listing', () => {
     });
 });
 
+describe('recentVideos', () => {
+    test('reads the folder at most once per second, also if the clock is set back', (t) => {
+        t.mock.timers.enable({ apis: ['Date'], now: 10000 });
+        const { service, dir } = setup(['a.mp4']);
+        assert.deepEqual(names(service.recentVideos()), ['a.mp4']);
+        fs.writeFileSync(path.join(dir, 'b.mp4'), 'x');
+        t.mock.timers.tick(999);
+        assert.deepEqual(names(service.recentVideos()), ['a.mp4']);
+        assert.deepEqual(names(service.listVideosSync()), ['a.mp4', 'b.mp4'], 'commands see the new video at once');
+        t.mock.timers.tick(1);
+        assert.deepEqual(names(service.recentVideos()), ['a.mp4', 'b.mp4']);
+        fs.rmSync(path.join(dir, 'a.mp4'));
+        t.mock.timers.setTime(1000);
+        assert.deepEqual(names(service.recentVideos()), ['b.mp4']);
+    });
+});
+
 describe('display names', () => {
     const { service } = setup([]);
 

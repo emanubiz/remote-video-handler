@@ -43,6 +43,8 @@ export function appConfig({ app, base, port }) {
         server: {
             port,
             strictPort: true,
+            // By default it would serve the whole repository, saved state included.
+            fs: { allow: [path.join(REPO, app), path.join(REPO, 'node_modules')] },
             proxy: {
                 '/api': proxy,
                 '/videos': proxy,

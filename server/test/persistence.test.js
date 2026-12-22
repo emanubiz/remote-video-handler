@@ -202,7 +202,7 @@ describe('persistence across restarts (CR-31)', () => {
         const record = await saved(dir, screen.id);
         assert.equal(record.secretHash, sha256(clientSecret));
         assert.deepEqual(Object.keys(record).sort(), ['clientId', 'clientVideoStatus', 'currentVideoFilename',
-            'currentVideoId', 'disconnectedAt', 'nickname', 'opacity', 'secretHash']);
+            'currentVideoId', 'disconnectedAt', 'nickname', 'opacity', 'secretHash'].concat('assigned').sort());
         const text = fs.readFileSync(statePath(dir), 'utf8');
         assert.ok(!text.includes(clientSecret));
         assert.ok(!text.includes(screen.socket.id));

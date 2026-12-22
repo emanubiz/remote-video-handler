@@ -353,7 +353,7 @@ module.exports = (io, socket) => {
      */
     socket.on('requestVideoList', safe('requestVideoList', socket, () => {
         log.debug(`Richiesta lista video dal socket ${socket.id}`);
-        socket.emit('videoListUpdate', videosService.listVideosSync());
+        socket.emit('videoListUpdate', videosService.recentVideos());
     }));
 
     /**

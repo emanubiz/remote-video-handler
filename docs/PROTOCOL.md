@@ -74,7 +74,7 @@ Server behaviour:
 0. A socket can register **one** client: further `registerClient` events on the same socket are ignored.
 1. The id is chosen (table below). A new one is random: `client-xxxxxxxxxxxx`.
 2. If `nickname` is used by **another** connected client, a random suffix is added (`Schermo 1-482`) and `nicknameUpdated` is sent, after `updateState`. A takeover keeps the nickname of the record.
-3. The record is created (first video alphabetically, `paused`, opacity `1`) or re-attached. If the registry is full (`MAX_CLIENTS`) the oldest disconnected record is dropped; if every record is connected the registration is refused and the server closes that connection (`WARN` in the log).
+3. The record is created (first video alphabetically, `paused`, opacity `1`) or re-attached. If the registry is full (`MAX_CLIENTS`) a disconnected record is dropped (first those that never received a command, then the one gone for longest); if every record is connected the registration is refused and the server closes that connection (`WARN` in the log).
 4. `clientListUpdate` is sent to the admins and `videoCommand` with `command: 'updateState'` is sent to the screen.
 
 Which id a registration gets:
@@ -170,7 +170,7 @@ Every connected target receives a `videoCommand`; then `clientListUpdate` is sen
 
 ### `requestVideoList`
 
-**Any -> server**, no payload. Answered to the sender with `videoListUpdate`. Used by the bridge (`/command/getVideos`).
+**Any -> server**, no payload. Answered to the sender with `videoListUpdate`. The list may be up to one second old. Used by the bridge (`/command/getVideos`).
 
 ### `videoCommand`
 
@@ -280,7 +280,7 @@ With `ADMIN_TOKEN` set: `401` (`{ "error": "Admin token required" }`) without a 
 
 | Route | Content |
 |-------|---------|
-| `GET /videos/<file>` | Video files from `VIDEOS_DIR`. `.mp4` files are sent with `Cache-Control: public, max-age=3600`. Range requests are supported (seeking). `..` segments are rejected. |
+| `GET /videos/<file>` | Video files from `VIDEOS_DIR`; 404 for files without a video extension. `.mp4` files are sent with `Cache-Control: public, max-age=3600`. Range requests are supported (seeking). `..` segments are rejected. |
 | `GET /admin/*` | Admin build; unknown paths return `index.html` |
 | `GET /client/*` | Client build; unknown paths return `index.html` |
 | anything else | `404 Not Found` |

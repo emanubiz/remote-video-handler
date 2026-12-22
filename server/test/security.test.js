@@ -239,6 +239,20 @@ describe('default configuration (no ADMIN_TOKEN)', () => {
         assert.doesNotMatch(bad.body, /node_modules|at /);
     });
 
+    test('only the videos of the videos folder are served', async () => {
+        const videos = path.join(server.dir, 'videos');
+        for (const file of ['notes.txt', 'page.html', 'script.js', 'show.toe', 'C.MOV', 'con spazio.webm']) {
+            fs.writeFileSync(path.join(videos, file), 'x');
+        }
+        fs.mkdirSync(path.join(videos, 'site.mp4'));
+        fs.writeFileSync(path.join(videos, 'site.mp4', 'index.html'), 'x');
+        const status = async (file) => (await get(`${server.url}/videos/${file}`)).status;
+        for (const file of ['a.mp4', 'C.MOV', 'con%20spazio.webm', 'a%2Emp4']) assert.equal(await status(file), 200, file);
+        for (const file of ['notes.txt', 'page.html', 'page%2Ehtml', 'script.js', 'show.toe', 'site.mp4', 'site.mp4/', 'site.mp4/index.html', '']) {
+            assert.equal(await status(file), 404, file);
+        }
+    });
+
     test('pages from a foreign origin are refused, same-origin and loopback pages are not', async () => {
         const foreign = { Origin: 'https://evil.example' };
         await assert.rejects(connect(server.url, { extraHeaders: foreign, transports: ['websocket'] }));

@@ -10,7 +10,7 @@ A dedicated **[security review](#security-review)** followed the first pass: its
 
 A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
 
-Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)**, a **[code quality review](#code-quality)**, an **[optimization review](#optimization)**, which closed CR-29, and a **[readability review](#readability)**.
+Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)**, a **[code quality review](#code-quality)**, an **[optimization review](#optimization)**, which closed CR-29, a **[readability review](#readability)** and a **[second security review](#security-2)** (SEC-15 to SEC-18).
 
 ## Baseline (before the changes)
 
@@ -375,3 +375,27 @@ The rest of the server was read again and left as it is.
 One test failed now and then (2 runs out of 7): `frontend.test.js` deleted its temporary folder while the Vite dev server was still writing there. It now waits for the dependencies of the page, and checks that they are served: 40 runs out of 40 passed.
 
 **Verification:** same tests and same results as in the optimization review, on Windows and Linux. **Not verified:** a real browser.
+
+---
+
+<a id="security-2"></a>
+## Second security review
+
+The whole branch was read again as a device on the network would see it, and the suspicions were tried against the real server. Every fix is on by default and needs no configuration.
+
+| ID | Prio | Problem | Fix |
+|----|------|---------|-----|
+| <a id="sec-15"></a>SEC-15 | P2 | **Any device could block the server with `requestVideoList`**: each request read the videos folder synchronously. With 200 videos and 45 sockets sending 50 requests per second each, one `GET /api/clients` took 15 seconds. | These requests read the folder at most once per second: same flood, median 37 ms, max 146 ms. Commands still read it every time, so a video just copied can be used at once. |
+| <a id="sec-16"></a>SEC-16 | P2 | **Fake screens could erase the assignments of the real ones that were switched off**: a full registry forgot the screen gone for longest. 520 fake registrations, under 5 seconds from one address, were enough. | Screens that never received a command are forgotten first. The saved state has a new field, `assigned`; older files are still read. |
+| <a id="sec-17"></a>SEC-17 | P2 | **Every file in the videos folder was served**, not only the videos: notes, project files, and web pages, which have the same origin as the admin. | `/videos/` answers 404 for anything without a video extension. |
+| <a id="sec-18"></a>SEC-18 | P3 | **The Vite dev servers served the whole repository**, saved state included. They listen on this machine only, and `.env`, keys and certificates were already refused. | Only the folder of the app and `node_modules`. |
+
+**What is left:**
+
+- SEC-16 is a mitigation. Without `ADMIN_TOKEN` any device can send commands, so it can also mark its own fake screens as assigned; and fake screens that are connected when a command for `all` arrives count as assigned.
+- After an update, screens in an older `state.json` count as never assigned until their next command.
+- The [residual risks](#security-review) of the first review are unchanged. The main ones: without `ADMIN_TOKEN` anyone on the network can control the screens (SEC-R10), and the Docker image runs as root (SEC-R6).
+
+`npm audit` reports nothing.
+
+**Verification:** `npm test` on Windows 11 (Node 24): 300 tests, 296 passed, 4 skipped (as above). Linux, same tests as above: 211 passed, none skipped. The new tests of SEC-15, SEC-16 and SEC-17 fail on the previous code; for SEC-18 the same requests answered 200 before and 403 now. The times are from one run each, on Windows. **Not verified:** a real browser, the Docker image.

@@ -249,6 +249,13 @@ describe('Vite dev server in front of the server', () => {
             assert.match(type, /javascript/);
         }
 
+        // Outside the app and node_modules nothing of the repository is served.
+        const repo = REPO.replace(/\\/g, '/').replace(/^\//, '');
+        assert.equal((await get(`${dev.url}${base}@fs/${repo}/${app}/src/App.jsx`)).status, 200);
+        for (const file of ['package.json', 'server/src/config.js']) {
+            assert.equal((await get(`${dev.url}${base}@fs/${repo}/${file}?raw`)).status, 403, file);
+        }
+
         const videos = await get(`${dev.url}/api/videos`);
         assert.equal(videos.status, 200);
         assert.match(videos.type, /^application\/json/);

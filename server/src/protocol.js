@@ -353,6 +353,8 @@ function validateAdminCommand(payload) {
  * @property {number|null} disconnectedAt - Ms since epoch, `null` if the
  *   screen was connected.
  * @property {string|null} secretHash - SHA-256 of the screen's secret (hex).
+ * @property {boolean} assigned - Whether it ever received a command; `false` if
+ *   missing from the file.
  */
 
 /**
@@ -383,6 +385,7 @@ function validateStoredClient(record) {
         ok: true,
         value: {
             clientId, nickname, currentVideoId, currentVideoFilename, opacity, clientVideoStatus, disconnectedAt, secretHash,
+            assigned: record.assigned === true,
         },
     };
 }

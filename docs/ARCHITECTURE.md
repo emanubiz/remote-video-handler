@@ -151,7 +151,7 @@ Screens and the bridge retry the connection forever, with a growing delay (up to
 
 ## State kept by the server
 
-The state is **in memory** in `clients.service.js` (a `Map` keyed by `clientId`, at most `MAX_CLIENTS` records). The part that must survive a restart is also saved to `STATE_FILE` (`data/state.json`) by `state.store.js`: id, nickname, video, opacity, playback status, time of disconnection and hash of the screen's secret.
+The state is **in memory** in `clients.service.js` (a `Map` keyed by `clientId`, at most `MAX_CLIENTS` records). The part that must survive a restart is also saved to `STATE_FILE` (`data/state.json`) by `state.store.js`: id, nickname, video, opacity, playback status, time of disconnection, hash of the screen's secret and whether it ever received a command.
 
 - **Saving:** at most once every 500 ms and only if something changed, with a temp file, fsync and rename, so a crash leaves the previous file or the new one, never half of one. Pending changes are written on SIGINT / SIGTERM.
 - **Loading:** before the server listens. The content is validated like network input; bad records are skipped, an unusable file is set aside. Restored screens are *Disconnesso* until they come back and are reattached as in [flow 4](#4-disconnection-and-reconnection).

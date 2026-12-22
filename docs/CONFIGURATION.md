@@ -31,7 +31,7 @@ Everything here is optional: with no configuration the server behaves as it alwa
 |----------|---------|-------------|
 | `ADMIN_TOKEN` | *(empty)* | Shared secret for the admin dashboard and the OSC bridge. **Empty: no authentication**, any device that reaches the server can control the screens (a warning is logged at startup). Set: `adminCommand`, the client list (`clientListUpdate`, `GET /api/clients`) and `requestAdminStateSync` require it; `/admin` asks for it once and remembers it in the browser; screens (`/client`) keep working without it. Use at least 16 random characters. |
 | `ALLOWED_ORIGINS` | *(empty)* | Extra browser origins (comma separated, e.g. `https://192.168.1.60:3002`) allowed to call the REST API and Socket.IO. Always allowed: the server's own pages, pages on `localhost` / `127.0.0.1` (dev servers on the same machine) and non-browser programs (the bridge, curl). `*` allows any web page, as before the review. |
-| `MAX_CLIENTS` | `500` | Maximum number of screen records kept in memory. When full, the record of the screen that has been disconnected for longest is forgotten; if all are connected, a new registration is refused and that connection is closed. `0` = no limit. |
+| `MAX_CLIENTS` | `500` | Maximum number of screen records kept in memory. When full, the record of a disconnected screen is forgotten: first those that never received a command, then the one gone for longest; if all are connected, a new registration is refused and that connection is closed. `0` = no limit. |
 | `MAX_CONNECTIONS_PER_IP` | `50` | Maximum simultaneous Socket.IO connections from one IP address. Raise it if many screens share one address (several browser windows on one PC, or screens behind a NAT). `0` = no limit. |
 | `CLIENT_EVENT_RATE` | `50` | Events per second accepted from one screen socket (bursts of twice as many); the rest is dropped with a `WARN`. `0` = no limit. |
 | `ADMIN_EVENT_RATE` | `500` | Admin events (`adminCommand`, `requestAdminStateSync`) per second accepted from one admin socket, the bridge included (bursts of twice as many). Far above what the opacity slider or an OSC fader produces; it only stops floods. Raise it if you drive many parameters at high rate over OSC and see `Troppi comandi admin` in the log. `0` = no limit. |
@@ -65,7 +65,7 @@ If either file is missing, a new self-signed pair is generated (CN `localhost`, 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `STATIC_DIR` | `server/static` | Folder holding the frontend builds `admin-frontend/` and `client-webapp/` (written by `npm run build:all`). |
-| `VIDEOS_DIR` | `$STATIC_DIR/videos` | Folder scanned for videos (`.mp4`, `.webm`, `.ogg`, `.mov`) and served at `/videos/`. |
+| `VIDEOS_DIR` | `$STATIC_DIR/videos` | Folder scanned for videos (`.mp4`, `.webm`, `.ogg`, `.mov`) and served at `/videos/`. Other files in it are not served. |
 
 ## Persistence
 

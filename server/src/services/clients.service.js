@@ -51,6 +51,15 @@ const disconnectedAt = new Map();
  */
 const secretHashes = new Map();
 
+/**
+ * Clients that received at least one command. When the registry is full they
+ * are forgotten last: the others have nothing to lose, and a device that
+ * registers fake screens must not push out the real ones.
+ *
+ * @type {Set<string>}
+ */
+const assigned = new Set();
+
 /** Called after anything that may have changed {@link exportClients}. */
 let changed = () => {};
 
@@ -117,6 +126,7 @@ const exportClients = () => [...clients.values()].map(client => ({
     clientVideoStatus: client.clientVideoStatus,
     disconnectedAt: disconnectedAt.get(client.clientId) ?? null,
     secretHash: secretHashes.get(client.clientId)?.toString('hex') ?? null,
+    assigned: assigned.has(client.clientId),
 }));
 
 /**
@@ -154,7 +164,7 @@ const restoreClients = (records, savedAt) => {
         kept = kept.filter(record => recent.has(record));
     }
 
-    kept.forEach(({ disconnectedAt: leftAt, secretHash, ...record }) => {
+    kept.forEach(({ disconnectedAt: leftAt, secretHash, assigned: wasAssigned, ...record }) => {
         clients.set(record.clientId, {
             ...record,
             socketId: null,
@@ -167,6 +177,7 @@ const restoreClients = (records, savedAt) => {
         // have been set back, or newer disconnections would be evicted first.
         disconnectedAt.set(record.clientId, Math.min(leftAt ?? savedAt ?? now, now));
         if (secretHash) secretHashes.set(record.clientId, Buffer.from(secretHash, 'hex'));
+        if (wasAssigned) assigned.add(record.clientId);
     });
     return kept.length;
 };
@@ -223,28 +234,25 @@ const getClientByNickname = (nickname) => {
 
 /**
  * Makes room for one more record when the registry is full (`MAX_CLIENTS`):
- * the oldest disconnected client is forgotten. Without a limit any device
- * could grow the registry (and every `clientListUpdate`) without bound.
+ * the client disconnected for longest is forgotten, starting from those that
+ * never received a command ({@link assigned}). Without a limit any device could
+ * grow the registry (and every `clientListUpdate`) without bound.
  *
  * @returns {boolean} `false` if the registry is full of connected clients.
  */
 const makeRoomForNewClient = () => {
     if (!config.maxClients || clients.size < config.maxClients) return true;
-    let oldestId = null;
-    let oldestTime = Infinity;
-    for (const [clientId, client] of clients) {
-        if (client.status === STATUS.CONNECTED) continue;
-        const time = disconnectedAt.get(clientId) || 0;
-        if (time < oldestTime) {
-            oldestTime = time;
-            oldestId = clientId;
-        }
-    }
-    if (oldestId === null) return false;
+    const gone = [...clients.keys()].filter(clientId => clients.get(clientId).status !== STATUS.CONNECTED);
+    if (gone.length === 0) return false;
+    const unassigned = gone.filter(clientId => !assigned.has(clientId));
+    const leftAt = clientId => disconnectedAt.get(clientId) || 0;
+    const oldestId = (unassigned.length > 0 ? unassigned : gone)
+        .reduce((oldest, clientId) => (leftAt(clientId) < leftAt(oldest) ? clientId : oldest));
     clients.delete(oldestId);
     disconnectedAt.delete(oldestId);
     secretHashes.delete(oldestId);
-    log.warn(`Registro client pieno (${config.maxClients}): rimosso il client disconnesso da più tempo (${oldestId})`);
+    assigned.delete(oldestId);
+    log.warn(`Registro client pieno (${config.maxClients}): rimosso un client disconnesso (${oldestId})`);
     return true;
 };
 
@@ -375,6 +383,8 @@ const handleAdminCommand = (targetClientId, command, videoId, opacity) => {
         if (command === 'pause') {
             client.clientVideoStatus = 'paused';
         }
+        // Not a disconnected one reached by `all`: it may be a fake left behind.
+        if (client.status === STATUS.CONNECTED || targetClientId !== TARGET_ALL) assigned.add(client.clientId);
         clientsToUpdate.push(client);
     };
 

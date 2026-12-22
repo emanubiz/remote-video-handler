@@ -324,6 +324,32 @@ describe('disconnection and eviction', () => {
         assert.equal(service.hasClientSecret('client-2'), false);
     });
 
+    test('a full registry forgets the screens that never had a command first, also after a restart', (t) => {
+        t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+        const env = { MAX_CLIENTS: '3' };
+        const first = setup({ env }).service;
+        first.registerClient('client-real', 's0', 'real');
+        first.handleAdminCommand('all', 'changeVideo', 'b.mp4', null);
+        first.disconnectClient('s0');
+
+        const { service } = setup({ env });
+        service.restoreClients(structuredClone(first.exportClients()), 1000);
+        for (let n = 1; n <= 6; n++) {
+            t.mock.timers.tick(1000);
+            service.registerClient(`client-fake${n}`, `s${n}`, `f${n}`);
+            service.disconnectClient(`s${n}`);
+            // Reaches the fakes left behind too, which must not count.
+            service.handleAdminCommand('all', 'changeVideo', 'b.mp4', null);
+        }
+        assert.deepEqual(ids(service.getClientsListForApi()), ['client-real', 'client-fake5', 'client-fake6']);
+
+        // When all of them had one, the one gone for longest.
+        service.handleAdminCommand('client-fake5', 'changeVideo', 'b.mp4', null);
+        service.handleAdminCommand('client-fake6', 'changeVideo', 'b.mp4', null);
+        service.registerClient('client-new', 's9', 'new');
+        assert.deepEqual(ids(service.getClientsListForApi()), ['client-fake5', 'client-fake6', 'client-new']);
+    });
+
     test('a full registry of connected screens refuses a new one, not a known one', () => {
         const { service } = setup({ env: { MAX_CLIENTS: '1' } });
         service.registerClient('client-1', 's1', 'uno');

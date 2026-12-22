@@ -5,7 +5,7 @@
  * | Path        | Content                                                    |
  * |-------------|------------------------------------------------------------|
  * | `/api/*`    | REST API ({@link module:api/videos}, {@link module:api/clients}) |
- * | `/videos/*` | Video files from `VIDEOS_DIR` (MP4 cached 1 hour)          |
+ * | `/videos/*` | Video files from `VIDEOS_DIR`, no others (MP4 cached 1 hour) |
  * | `/admin/*`  | Admin dashboard build (SPA fallback to `index.html`)       |
  * | `/client/*` | Client PWA build (SPA fallback to `index.html`)            |
  * | anything else | `404 Not Found`                                          |
@@ -24,6 +24,7 @@ const express = require('express');
 const path = require('path');
 const config = require('./config');
 const security = require('./security');
+const { isVideoFile } = require('./services/videos.service');
 const log = require('./utils/logger').createLogger('HTTP');
 
 const videosRoutes = require('./api/videos.routes');
@@ -37,7 +38,19 @@ app.use(security.securityHeaders);
 app.use(security.corsMiddleware);
 // No body parser: the API is read-only, request bodies are never read.
 
-app.use('/videos', express.static(config.videosDir, {
+// Only videos: anything else left in the folder (notes, project files, a web
+// page, which would run with the origin of the admin) is not served.
+app.use('/videos', (req, res, next) => {
+    let file;
+    try {
+        file = decodeURIComponent(req.path);
+    } catch {
+        return next(); // `express.static` answers 400
+    }
+    return isVideoFile(file) ? next() : res.status(404).send('Not Found');
+}, express.static(config.videosDir, {
+    index: false,
+    redirect: false,
     setHeaders: (res, filePath) => {
         if (filePath.endsWith('.mp4')) {
             res.set('Cache-Control', 'public, max-age=3600');
