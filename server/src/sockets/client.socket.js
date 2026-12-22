@@ -250,12 +250,8 @@ module.exports = (io, socket) => {
         const oldSocket = takenOver ? io.sockets.sockets.get(takenOver.socketId) : undefined;
         // A takeover keeps the nickname of the record.
         const wantedNickname = takenOver ? takenOver.nickname : nickname;
-        let finalNickname = wantedNickname;
-
-        // Nickname already used by another connected client: add a random suffix.
-        if (clientsService.isNicknameInUse(finalNickname, clientIdToRegister)) {
-            const suffix = `-${Math.floor(Math.random() * 1000)}`;
-            finalNickname = `${protocol.truncate(finalNickname, protocol.MAX_LENGTH.nickname - suffix.length)}${suffix}`;
+        const finalNickname = clientsService.uniqueNickname(wantedNickname, clientIdToRegister);
+        if (finalNickname !== wantedNickname) {
             log.warn(`Nickname "${wantedNickname}" già in uso. Nuovo nickname: ${finalNickname}`);
         }
 

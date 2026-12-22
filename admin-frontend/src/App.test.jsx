@@ -27,14 +27,14 @@ const client = (suffix, extra = {}) => ({
     ...extra,
 });
 
-/** What `GET /api/clients` and `GET /api/videos` answer. */
+/** What `GET /api/videos` answers. */
 let api;
 
 beforeEach(() => {
     localStorage.clear();
     sockets.length = 0;
-    api = { clients: () => jsonResponse([]), videos: () => jsonResponse(VIDEOS) };
-    vi.stubGlobal('fetch', vi.fn(async (url) => (url.endsWith('/api/videos') ? api.videos() : api.clients())));
+    api = { videos: () => jsonResponse(VIDEOS) };
+    vi.stubGlobal('fetch', vi.fn(async () => api.videos()));
     for (const level of ['log', 'warn', 'error']) vi.spyOn(console, level).mockImplementation(() => {});
 });
 
@@ -63,10 +63,10 @@ const slider = (suffix) => card(suffix).getByRole('slider');
 
 /** Renders the dashboard, connected, showing `clients`. */
 async function start(clients = []) {
-    api.clients = () => jsonResponse(clients);
     const view = render(<App />);
     const socket = sockets.at(-1);
     await open(socket);
+    await server(socket, 'clientListUpdate', clients);
     return { socket, view };
 }
 
@@ -86,7 +86,6 @@ describe('login', () => {
         expect(socket.url).toBe(ORIGIN);
         expect(socket.options.auth).toEqual({ role: 'admin' });
         expect(screen.queryByRole('button', { name: 'Esci' })).toBeNull();
-        expect(fetch).toHaveBeenCalledWith(`${ORIGIN}/api/clients`, { headers: {} });
     });
 
     test.each([
@@ -108,7 +107,7 @@ describe('login', () => {
         expect(screen.getByText('Disconnesso')).toBeTruthy();
     });
 
-    test('saves the trimmed token, reconnects with it and sends it to the REST API', async () => {
+    test('saves the trimmed token and reconnects with it', async () => {
         render(<App />);
         await refuse(sockets[0], 'ADMIN_AUTH_REQUIRED');
         await submit('  s3cret  ');
@@ -117,7 +116,6 @@ describe('login', () => {
         expect(sockets[0].closed).toBe(true);
         expect(sockets[1].options.auth).toEqual({ role: 'admin', token: 's3cret' });
         await open(sockets[1]);
-        expect(fetch).toHaveBeenCalledWith(`${ORIGIN}/api/clients`, { headers: { Authorization: 'Bearer s3cret' } });
         expect(screen.getByText('Connesso')).toBeTruthy();
         expect(button('Esci')).toBeTruthy();
     });
@@ -200,14 +198,12 @@ describe('client list', () => {
         expect(screen.getByText('ID Client: client-2')).toBeTruthy();
     });
 
-    test('a refused or malformed REST answer leaves the list empty', async () => {
-        for (const answer of [jsonResponse({ error: 'no' }, 401), jsonResponse({ not: 'a list' })]) {
-            api.clients = () => answer;
-            const view = render(<App />);
-            await open(sockets.at(-1));
-            expect(screen.getByText('Nessun client connesso.')).toBeTruthy();
-            view.unmount();
-        }
+    test('is asked for over the socket at every connection', async () => {
+        const { socket } = await start();
+        expect(emitted(socket, 'requestAdminStateSync')).toHaveLength(1);
+        await act(async () => { socket.drop(); });
+        await open(socket);
+        expect(emitted(socket, 'requestAdminStateSync')).toHaveLength(2);
     });
 });
 
@@ -255,6 +251,21 @@ describe('per-screen commands', () => {
             payload('client-2', 'changeVideoAndPlay', 'b.mp4'),
             payload('client-1', 'changeVideoAndPlay', 'a.mp4'),
         ]);
+    });
+
+    test('a video no longer in the folder is neither shown nor sent', async () => {
+        const { socket } = await start([client('1', { currentVideoId: 'gone.mp4' }), client('2')]);
+        choose(globalSelect(), 'b.mp4');
+        expect(card('1').getByRole('combobox').value).toBe('b.mp4');
+        click(button('Carica e Avvia', card('1')));
+        expect(commands(socket)).toEqual([payload('client-1', 'changeVideoAndPlay', 'b.mp4')]);
+
+        // The one chosen on the card disappears: back to the one the screen has.
+        choose(card('2').getByRole('combobox'), 'b.mp4');
+        api.videos = () => jsonResponse([VIDEOS[0]]);
+        await open(socket);
+        click(button('Carica e Avvia', card('2')));
+        expect(commands(socket).at(-1)).toEqual(payload('client-2', 'changeVideoAndPlay', 'a.mp4'));
     });
 
     test('one button plays or pauses, depending on the screen', async () => {
@@ -353,6 +364,20 @@ describe('opacity slider', () => {
         expect(slider('1').value).toBe('0.8');
     });
 
+    test('still works if the token changes during a drag', async () => {
+        localStorage.setItem('adminToken', 'kept');
+        await withFakeClock();
+        await move(0.9);
+        await move(0.2);
+        await act(async () => { click(button('Esci')); });
+        const socket = sockets.at(-1);
+        await open(socket);
+        await server(socket, 'clientListUpdate', [client('1')]);
+        await move(0.5);
+        await wait(40);
+        expect(commands(socket)).toEqual([opacity(0.5)]);
+    });
+
     test('a waiting value is not sent after unmount', async () => {
         const { socket, view } = await withFakeClock();
         await move(0.9);
@@ -413,6 +438,7 @@ describe('tab visibility', () => {
         const { socket, view } = await start();
         const syncs = () => socket.sent.filter(([event]) => event === 'requestAdminStateSync').length;
 
+        socket.sent.length = 0; // the one sent on connection
         change('hidden');
         expect(syncs()).toBe(0);
         change('visible');
@@ -421,9 +447,10 @@ describe('tab visibility', () => {
         change('visible');
         expect(syncs()).toBe(1);
         await open(socket);
+        expect(syncs()).toBe(2);
         view.unmount();
         socket.connected = true;
         change('visible');
-        expect(syncs()).toBe(1);
+        expect(syncs()).toBe(2);
     });
 });

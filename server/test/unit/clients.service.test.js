@@ -98,6 +98,29 @@ describe('registration', () => {
         assert.deepEqual([moved.currentVideoFilename, moved.clientVideoStatus], ['c.mp4', 'paused']);
     });
 
+    test('a nickname in use gets a suffix that is free too', (t) => {
+        const { service } = setup();
+        const long = 'x'.repeat(64);
+        ['Palco', 'Palco-0', long].forEach((name, n) => service.registerClient(`client-${n}`, `s${n}`, name));
+        const draws = [0, 0.0425, 0];
+        t.mock.method(Math, 'random', () => draws.shift());
+        assert.equal(service.uniqueNickname('Libero', 'client-new'), 'Libero');
+        assert.equal(service.uniqueNickname('Palco', 'client-0'), 'Palco', 'its own');
+        // The first draw gives "Palco-0", taken; the second is out of 2000.
+        assert.equal(service.uniqueNickname('Palco', 'client-new'), 'Palco-85');
+        assert.equal(service.uniqueNickname(long, 'client-new'), `${'x'.repeat(62)}-0`);
+    });
+
+    test('the error of a screen is forgotten when its video plays', () => {
+        const { service } = setup();
+        const client = service.registerClient('client-1', 's1', 'uno');
+        service.updateClientStatus('client-1', { clientVideoStatus: 'unknown', error: 'guasto' });
+        service.updateClientStatus('client-1', { opacity: 0.5 });
+        assert.equal(client.error, 'guasto');
+        service.updateClientStatus('client-1', { clientVideoStatus: 'playing' });
+        assert.equal(client.error, null);
+    });
+
     test('id and file name of the video are always of the same video', () => {
         const { service } = setup();
         service.registerClient('client-1', 's1', 'uno');

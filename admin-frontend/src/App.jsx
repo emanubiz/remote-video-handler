@@ -2,7 +2,7 @@
  * @file Admin dashboard: lists the clients (screens) and sends them commands.
  *
  * Data flow:
- * - on connect: `GET /api/clients` and `GET /api/videos`;
+ * - on connect: `requestAdminStateSync` and `GET /api/videos`;
  * - live updates: `clientListUpdate` (pushed by the server on every change);
  * - commands: `adminCommand { targetClientId, command, videoId, opacity }`;
  * - when the tab becomes visible again: `requestAdminStateSync`.
@@ -90,7 +90,6 @@ function App() {
     const [connectAttempt, setConnectAttempt] = useState(0);
 
     const socketRef = useRef(null);
-    const selectRefs = useRef({});
     const opacityThrottleRef = useRef({});
 
     /**
@@ -120,26 +119,6 @@ function App() {
         }
     }, []);
 
-    /**
-     * Loads the client list over REST (also kept live by `clientListUpdate`).
-     * @returns {Promise<void>}
-     */
-    const fetchClients = useCallback(async () => {
-        try {
-            const response = await fetch(`${SERVER_URL}/api/clients`, {
-                headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {},
-            });
-            if (!response.ok) {
-                console.error(`[ADMIN] Lista dei client non disponibile (HTTP ${response.status})`);
-                return;
-            }
-            const data = await response.json();
-            if (Array.isArray(data)) setClients(data);
-        } catch (error) {
-            console.error('[ADMIN] Errore nel recuperare la lista dei client:', error);
-        }
-    }, [adminToken]);
-
     useEffect(() => {
         const socket = io(SERVER_URL, {
             auth: { role: 'admin', ...(adminToken ? { token: adminToken } : {}) },
@@ -150,7 +129,8 @@ function App() {
             console.log('[ADMIN] Connesso al server Socket.IO');
             setIsConnected(true);
             setAuthError(null);
-            fetchClients();
+            // Over the socket, not REST: a slow answer could replace a newer list.
+            socket.emit('requestAdminStateSync');
             fetchVideos();
         });
 
@@ -174,15 +154,13 @@ function App() {
             }
         });
 
-        const throttleMap = opacityThrottleRef.current;
         return () => {
-            Object.values(throttleMap).forEach((entry) => {
-                if (entry.timer) clearTimeout(entry.timer);
-            });
+            Object.values(opacityThrottleRef.current).forEach(entry => clearTimeout(entry.timer));
+            opacityThrottleRef.current = {};
             socket.disconnect();
             socketRef.current = null;
         };
-    }, [adminToken, connectAttempt, fetchClients, fetchVideos]);
+    }, [adminToken, connectAttempt, fetchVideos]);
 
     const handleTokenSubmit = (event) => {
         event.preventDefault();
@@ -229,58 +207,49 @@ function App() {
      * Emits an `adminCommand` over Socket.IO. Relies on pushed
      * `clientListUpdate` instead of scheduling a redundant REST poll.
      */
-    const sendCommand = useCallback((targetClientId, command, videoId = selectedVideoId, newOpacity = null) => {
+    const sendCommand = useCallback((targetClientId, command, videoId, opacity = null) => {
         if (socketRef.current && socketRef.current.connected) {
-            socketRef.current.emit('adminCommand', {
-                targetClientId,
-                command,
-                videoId,
-                opacity: newOpacity,
-            });
+            socketRef.current.emit('adminCommand', { targetClientId, command, videoId, opacity });
         }
-    }, [selectedVideoId]);
-
-    const sendClientCommand = (targetClientId, command) => {
-        let videoIdToUse = selectedVideoId;
-
-        if (command === 'changeVideoAndPlay' || command === 'changeVideo') {
-            if (targetClientId !== 'all') {
-                if (selectRefs.current[targetClientId] && selectRefs.current[targetClientId].value) {
-                    videoIdToUse = selectRefs.current[targetClientId].value;
-                } else {
-                    videoIdToUse = clientSelectedVideos[targetClientId] || selectedVideoId;
-                }
-            }
-        } else if (targetClientId !== 'all') {
-            videoIdToUse = clientSelectedVideos[targetClientId] || selectedVideoId;
-        }
-
-        sendCommand(targetClientId, command, videoIdToUse);
-    };
+    }, []);
 
     /**
-     * Flushes any queued opacity value for `clientId` immediately.
+     * The video selected on a screen's card: the one chosen there, else the one
+     * it has, else the global one. Videos no longer in the folder are skipped.
+     *
+     * @param {ClientState} client
+     * @returns {string} Its id, `''` if there are no videos.
      */
-    const flushClientOpacity = useCallback((clientId) => {
+    const videoForClient = (client) => [clientSelectedVideos[client.clientId], client.currentVideoId, selectedVideoId]
+        .find(id => videos.some(video => video.id === id)) ?? '';
+
+    /**
+     * Sends the opacity still waiting for `clientId`, if any.
+     */
+    const sendPendingOpacity = useCallback((clientId) => {
         const entry = opacityThrottleRef.current[clientId];
         if (!entry) return;
-        if (entry.timer) {
-            clearTimeout(entry.timer);
-            entry.timer = null;
-        }
-        if (entry.pending !== null) {
-            const value = entry.pending;
-            entry.pending = null;
-            entry.lastSentAt = Date.now();
-            sendCommand(clientId, 'setOpacity', null, value);
-        }
+        clearTimeout(entry.timer);
+        entry.timer = null;
+        if (entry.pending === null) return;
+        const value = entry.pending;
+        entry.pending = null;
+        entry.lastSentAt = Date.now();
+        sendCommand(clientId, 'setOpacity', null, value);
+    }, [sendCommand]);
+
+    /**
+     * End of a drag: sends the last value, then the slider follows the server again.
+     */
+    const flushClientOpacity = useCallback((clientId) => {
+        sendPendingOpacity(clientId);
         setPendingOpacities(prev => {
             if (!(clientId in prev)) return prev;
             const next = { ...prev };
             delete next[clientId];
             return next;
         });
-    }, [sendCommand]);
+    }, [sendPendingOpacity]);
 
     /**
      * Opacity slider handler: throttled to ~25 Hz with guaranteed trailing emit.
@@ -304,15 +273,7 @@ function App() {
 
         entry.pending = newOpacity;
         if (!entry.timer) {
-            entry.timer = setTimeout(() => {
-                entry.timer = null;
-                if (entry.pending !== null) {
-                    const value = entry.pending;
-                    entry.pending = null;
-                    entry.lastSentAt = Date.now();
-                    sendCommand(clientId, 'setOpacity', null, value);
-                }
-            }, Math.max(0, OPACITY_THROTTLE_MS - elapsed));
+            entry.timer = setTimeout(() => sendPendingOpacity(clientId), Math.max(0, OPACITY_THROTTLE_MS - elapsed));
         }
     };
 
@@ -369,8 +330,8 @@ function App() {
                 <h2>Pannello di Controllo Globale</h2>
 
                 <div className="global-controls-panel">
-                    <button disabled={!isConnected} onClick={() => sendClientCommand('all', 'play')}>▶️ Play Tutti</button>
-                    <button disabled={!isConnected} onClick={() => sendClientCommand('all', 'pause')}>⏸️ Pausa Tutti</button>
+                    <button disabled={!isConnected} onClick={() => sendCommand('all', 'play', selectedVideoId)}>▶️ Play Tutti</button>
+                    <button disabled={!isConnected} onClick={() => sendCommand('all', 'pause', selectedVideoId)}>⏸️ Pausa Tutti</button>
                 </div>
 
                 <div className="video-selection">
@@ -386,7 +347,7 @@ function App() {
                     </select>
                     <button
                         disabled={!isConnected || !selectedVideoId}
-                        onClick={() => sendClientCommand('all', 'changeVideoAndPlay')}
+                        onClick={() => sendCommand('all', 'changeVideoAndPlay', selectedVideoId)}
                     >
                         Carica e Avvia su Tutti
                     </button>
@@ -421,8 +382,7 @@ function App() {
                                     <div className="client-video-selection">
                                         <label>Video Specifico:</label>
                                         <select
-                                            ref={el => (selectRefs.current[client.clientId] = el)}
-                                            value={clientSelectedVideos[client.clientId] || client.currentVideoId || selectedVideoId}
+                                            value={videoForClient(client)}
                                             onChange={(e) => handleClientVideoChange(client.clientId, e.target.value)}
                                             disabled={videos.length === 0}
                                         >
@@ -449,13 +409,13 @@ function App() {
 
                                     <div className="client-actions">
                                         <button
-                                            onClick={() => sendClientCommand(client.clientId, 'changeVideoAndPlay')}
+                                            onClick={() => sendCommand(client.clientId, 'changeVideoAndPlay', videoForClient(client))}
                                             disabled={actionsDisabled}
                                         >
                                             Carica e Avvia
                                         </button>
                                         <button
-                                            onClick={() => sendClientCommand(client.clientId, isPlaying ? 'pause' : 'play')}
+                                            onClick={() => sendCommand(client.clientId, isPlaying ? 'pause' : 'play', videoForClient(client))}
                                             disabled={actionsDisabled}
                                         >
                                             {isPlaying ? '⏸ Pausa' : '▶️ Play'}

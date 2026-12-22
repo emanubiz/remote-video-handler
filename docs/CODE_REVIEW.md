@@ -10,7 +10,7 @@ A dedicated **[security review](#security-review)** followed the first pass: its
 
 A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
 
-Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)** and two **[external reviews](#external-reviews)**.
+Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)** and a **[code quality review](#code-quality)**.
 
 ## Baseline (before the changes)
 
@@ -220,7 +220,7 @@ Besides the [open issues](#open-issues) above (CR-10, the last P1, was fixed lat
 
 - `playback.test.js` does not wait for the bridge to reconnect before asserting that no cue was replayed (see above), and no automated test covers the two React apps (CR-44).
 - A screen in a hidden tab does not report playback changes (`document.hidden`), so the admin can show an old playback status for it.
-- The `error` reported by a screen is stored in its record, never cleared, and not shown in the admin.
+- The `error` reported by a screen is not shown in the admin (it was also never cleared: fixed in the [code quality review](#code-quality)).
 - A screen fetches the video list once per page load: after a failed fetch (*Catalogo video: ERROR*) it has to be reloaded.
 - A bridge refused by the server (`ADMIN_AUTH_*`) stays alive without reconnecting, so the container supervision does not notice it.
 - Outside Docker (`npm start`) nothing stops or restarts the other process when one of the two dies.
@@ -319,3 +319,21 @@ Same branch, read by two other models (GPT Astra: 14 findings, Claude Mythos: 5,
 **Left as they are:** the dev servers don't verify the certificate of `DEV_SERVER_URL` (development only, [documented](DEVELOPMENT.md#frontend-development)). Records of screens that never come back stay in the list, also after a restart, until `MAX_CLIENTS` is reached or `data/state.json` is deleted: removing them needs an expiry time or a button in the admin.
 
 **Verification:** `npm test` on Windows 11 (Node 24): 291 tests, 287 passed, 4 skipped (as above). Linux (WSL 2, Node 24), server unit and integration tests except `frontend.test.js`: 204 passed, none skipped. The tests of the code fixes were also run against the previous code, where they fail. **Not verified:** a real browser.
+
+---
+
+<a id="code-quality"></a>
+## Code quality review
+
+Same branch, all the server and frontend code read again for duplication, dead code and error handling. Fixed:
+
+| Where | Problem | Fix |
+|-------|---------|-----|
+| `admin-frontend` | A card could show one video and send another when the one chosen there was no longer in the folder. The choice was made in two places, one of them reading the DOM. | One function, `videoForClient`, for what is shown and what is sent. It skips the videos that are gone. |
+| `admin-frontend` | On connection the client list was read over REST: a slow answer could replace a newer list received over the socket. | Asked for over the socket (`requestAdminStateSync`). `GET /api/clients` stays, for other uses. |
+| `admin-frontend` | If the token changed while an opacity value was waiting to be sent, the slider of that screen sent only the value at the end of a drag from then on. | The waiting values are dropped with the old connection. |
+| `clients.service.js` | The random suffix of a nickname already in use was not checked: it could be in use too. | `uniqueNickname` tries until it finds a free one. |
+| `clients.service.js` | The `error` of a screen stayed in its record for ever. | Cleared when its video plays. |
+| Both apps | Repeated code (nickname, opacity, sending the waiting value) and a reference never read. | One function each; removed. |
+
+**Verification:** `npm test` on Windows 11 (Node 24): 295 tests, 291 passed, 4 skipped (as above). Linux, same tests as above: 206 passed, none skipped. **Not verified:** a real browser.

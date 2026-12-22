@@ -16,7 +16,7 @@
 const crypto = require('crypto');
 const config = require('../config');
 const videosService = require('./videos.service');
-const { STATUS, TARGET_ALL, VIDEO_CHANGE_COMMANDS, validateStoredClient } = require('../protocol');
+const { STATUS, TARGET_ALL, VIDEO_CHANGE_COMMANDS, MAX_LENGTH, truncate, validateStoredClient } = require('../protocol');
 const log = require('../utils/logger').createLogger('SERVICE');
 
 /** @typedef {import('../protocol').ClientState} ClientState */
@@ -320,6 +320,8 @@ const updateClientStatus = (clientId, statusUpdate) => {
         log.warn(`Client ${clientId}: nickname "${update.nickname}" già in uso, cambio ignorato`);
         delete update.nickname;
     }
+    // A video that plays has recovered from the last error.
+    if (update.clientVideoStatus === 'playing' && client.error && update.error === undefined) update.error = null;
     Object.assign(client, update);
     changed();
 };
@@ -437,6 +439,22 @@ function isNicknameInUse(nickname, exceptClientId) {
         && client.nickname === nickname && client.status === STATUS.CONNECTED);
 }
 
+/**
+ * @param {string} nickname - Nickname wanted by a screen.
+ * @param {string} clientId - Its id.
+ * @returns {string} The same nickname, or with a random suffix (`-482`) if
+ *   another connected client uses it. Never longer than a nickname can be.
+ */
+const uniqueNickname = (nickname, clientId) => {
+    let candidate = nickname;
+    // The range grows, so a free suffix is found however many are taken.
+    for (let range = 1000; isNicknameInUse(candidate, clientId); range *= 2) {
+        const suffix = `-${Math.floor(Math.random() * range)}`;
+        candidate = `${truncate(nickname, MAX_LENGTH.nickname - suffix.length)}${suffix}`;
+    }
+    return candidate;
+};
+
 module.exports = {
     getClientById,
     getClientByNickname,
@@ -447,6 +465,7 @@ module.exports = {
     disconnectClient,
     isClientIdAlreadyConnected,
     isNicknameInUse,
+    uniqueNickname,
     hasClientSecret,
     matchesClientSecret,
     setClientSecret,

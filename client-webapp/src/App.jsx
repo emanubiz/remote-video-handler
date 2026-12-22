@@ -146,7 +146,6 @@ function App() {
     const opacityRef = useRef(1);
     const videoDownloadStatusRef = useRef('pending');
     const downloadProgressRef = useRef({ cachedCount: 0, totalCount: 0 });
-    const videoListRef = useRef([]);
 
     /**
      * Emits a partial `clientStatusUpdate` with only the fields that actually
@@ -207,6 +206,30 @@ function App() {
     }, []);
 
     /**
+     * Uses a nickname from now on, and at the next start.
+     *
+     * @param {string} newNickname
+     * @returns {void}
+     */
+    const adoptNickname = useCallback((newNickname) => {
+        nicknameRef.current = newNickname;
+        setNickname(newNickname);
+        store(identityAreaRef.current, 'nickname', newNickname);
+    }, []);
+
+    /**
+     * @param {unknown} newOpacity
+     * @returns {boolean} `true` if it is valid and different from the current one.
+     */
+    const applyOpacity = useCallback((newOpacity) => {
+        const valid = typeof newOpacity === 'number' && newOpacity >= 0 && newOpacity <= 1;
+        if (!valid || newOpacity === opacityRef.current) return false;
+        opacityRef.current = newOpacity;
+        setOpacity(newOpacity);
+        return true;
+    }, []);
+
+    /**
      * Requests fullscreen on the whole document (with vendor fallbacks).
      * Bound to click/touch, because browsers only allow it after a user gesture.
      *
@@ -239,7 +262,6 @@ function App() {
             if (!Array.isArray(videos)) {
                 throw new Error('Risposta catalogo video non valida');
             }
-            videoListRef.current = videos;
 
             const progress = { cachedCount: videos.length, totalCount: videos.length };
             videoDownloadStatusRef.current = 'complete';
@@ -306,9 +328,7 @@ function App() {
         socket.on('nicknameUpdated', (newNickname) => {
             if (typeof newNickname !== 'string' || !newNickname) return;
             console.log(`[CLIENT] Nickname aggiornato dal server: ${newNickname}`);
-            nicknameRef.current = newNickname;
-            setNickname(newNickname);
-            store(identityAreaRef.current, 'nickname', newNickname);
+            adoptNickname(newNickname);
         });
 
         /**
@@ -329,9 +349,7 @@ function App() {
             }
 
             if (assignedNickname && (extraWindow || assignedNickname !== nicknameRef.current)) {
-                nicknameRef.current = assignedNickname;
-                setNickname(assignedNickname);
-                store(identityAreaRef.current, 'nickname', assignedNickname);
+                adoptNickname(assignedNickname);
                 console.log(`[CLIENT] Assegnato/Aggiornato Nickname dal server: ${assignedNickname}`);
             }
 
@@ -397,11 +415,7 @@ function App() {
                     break;
 
                 case 'setOpacity':
-                    if (typeof newOpacity === 'number' && newOpacity >= 0 && newOpacity <= 1 && newOpacity !== opacityRef.current) {
-                        opacityRef.current = newOpacity;
-                        setOpacity(newOpacity);
-                        emitStatusUpdate({ opacity: newOpacity });
-                    }
+                    if (applyOpacity(newOpacity)) emitStatusUpdate({ opacity: newOpacity });
                     break;
 
                 case 'updateState': {
@@ -410,10 +424,7 @@ function App() {
                         updateVideoState(videoId, videoFilename);
                     }
                     const reloading = isSameVideo && reloadIfFailed();
-                    if (typeof newOpacity === 'number' && newOpacity >= 0 && newOpacity <= 1 && newOpacity !== opacityRef.current) {
-                        opacityRef.current = newOpacity;
-                        setOpacity(newOpacity);
-                    }
+                    applyOpacity(newOpacity);
 
                     if (newVideoStatus === 'playing') {
                         shouldAutoplayAfterLoad.current = true;
@@ -449,7 +460,7 @@ function App() {
             socket.disconnect();
             socketRef.current = null;
         };
-    }, [isRegistered, preloadVideos, emitStatusUpdate, attemptPlay, reloadIfFailed]);
+    }, [isRegistered, preloadVideos, emitStatusUpdate, attemptPlay, reloadIfFailed, adoptNickname, applyOpacity]);
 
     // Loads the new source into the <video> whenever the file name changes.
     useEffect(() => {
@@ -506,9 +517,7 @@ function App() {
     const handleConnect = () => {
         if (pendingNickname.trim()) {
             const finalNickname = pendingNickname.trim();
-            nicknameRef.current = finalNickname;
-            setNickname(finalNickname);
-            store('localStorage', 'nickname', finalNickname);
+            adoptNickname(finalNickname);
             setIsRegistered(true);
         } else {
             alert('Per favore, inserisci un nickname.');

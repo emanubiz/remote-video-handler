@@ -107,6 +107,8 @@
  * @property {string} [nickname] - `updateState` only: the nickname assigned by the server.
  * @property {VideoDownloadStatus} [videoDownloadStatus] - `updateState` only.
  * @property {DownloadProgress} [downloadProgress] - `updateState` only.
+ * @property {boolean} [extraWindow] - `updateState` only: the suggested id
+ *   belongs to another open window, so this one got a new id.
  */
 
 /**

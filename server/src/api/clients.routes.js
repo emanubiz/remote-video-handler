@@ -10,8 +10,8 @@ const { requireAdmin } = require('../security');
 const router = express.Router();
 
 /**
- * `GET /api/clients` - every client the server has seen since it started,
- * connected or not. Same data as the `clientListUpdate` socket event.
+ * `GET /api/clients` - every known client, connected or not, including those
+ * restored from `STATE_FILE`. Same data as the `clientListUpdate` socket event.
  * When `ADMIN_TOKEN` is set it requires `Authorization: Bearer <token>`
  * (`401` without it, `429` after too many wrong tokens).
  *

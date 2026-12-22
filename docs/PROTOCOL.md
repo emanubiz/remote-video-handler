@@ -118,7 +118,7 @@ A screen that sends a `clientSecret` must handle this event, otherwise a second 
 | `videoDownloadStatus` | `pending`, `complete`, `error` or `not_supported` |
 | `downloadProgress` | `{ cachedCount: number, totalCount: number }` (other keys are discarded) |
 | `nickname` | non-empty `string`, cleaned like in `registerClient`; ignored if another connected screen uses it |
-| `error` | `string` (cut to 500 characters) `\| null` |
+| `error` | `string` (cut to 500 characters) `\| null`. Cleared by the server when `clientVideoStatus` becomes `playing` |
 
 The connection status (`status`) is set by the server only; a `status` sent by the client is ignored.
 
