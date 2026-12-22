@@ -10,7 +10,7 @@ A dedicated **[security review](#security-review)** followed the first pass: its
 
 A **[remediation](#remediation)** pass came later (branch `fix/playback-stability-and-ops`, plan in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md)): it closed CR-11, CR-12, CR-13, CR-14, CR-32, CR-39 and CR-41 and part of CR-27, CR-28, CR-29, CR-34, CR-35 and CR-44, together with the new bugs it found.
 
-Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)**, a **[code quality review](#code-quality)**, an **[optimization review](#optimization)**, which closed CR-29, a **[readability review](#readability)** and a **[second security review](#security-2)** (SEC-15 to SEC-18).
+Then came **[robustness](#robustness)**, with the reconnection race (CR-10) and the state lost on restart (CR-31), and the **[move to Vite](#vite)**, which closed CR-26, CR-33, CR-34 and part of CR-35 and CR-40. The branch then got its **[unit tests](#unit-tests)**, two **[external reviews](#external-reviews)**, a **[code quality review](#code-quality)**, an **[optimization review](#optimization)**, which closed CR-29, a **[readability review](#readability)** and a **[second security review](#security-2)** (SEC-15 to SEC-18). The result was then tried [in real browsers](#browser-run).
 
 ## Baseline (before the changes)
 
@@ -66,6 +66,7 @@ Sorted by priority. "Backlog" points to the item that would solve it. The issues
 | CR-40 | P3 | frontends | The icons are still the CRA ones (names and descriptions were fixed with the [move to Vite](#vite)). | Real icons. | |
 | CR-42 | P3 | all | Mixed languages: UI, logs and connection statuses (`Connesso`/`Disconnesso`, which are part of the protocol) in Italian; code and docs in English. | Decide on i18n; use English enum values in the protocol and translate in the UI. | [A3](BACKLOG.md#a3) |
 | CR-44 | P3 | tests | No test opens a real browser. The server has integration tests and, with the two React apps, [unit tests](#unit-tests); real playback, autoplay rules, fullscreen and layout are checked by hand. | Browser harness with simulated screens. | [A4](BACKLOG.md#a4) |
+| CR-45 | P3 | client | Lowering the opacity fades the screen to **white**, not to black: the opacity applies to the whole page, and the page behind it has no background. Same in the old build. | `background: #000` on `body`; it changes what the audience sees, so it is left to the owner. | - |
 
 ## Verification of this branch
 
@@ -399,3 +400,24 @@ The whole branch was read again as a device on the network would see it, and the
 `npm audit` reports nothing.
 
 **Verification:** `npm test` on Windows 11 (Node 24): 300 tests, 296 passed, 4 skipped (as above). Linux, same tests as above: 211 passed, none skipped. The new tests of SEC-15, SEC-16 and SEC-17 fail on the previous code; for SEC-18 the same requests answered 200 before and 403 now. The times are from one run each, on Windows. **Not verified:** a real browser, the Docker image.
+
+---
+
+<a id="browser-run"></a>
+## Run in real browsers
+
+The production build, served by the real server, was driven through the DevTools protocol in headless Chrome 159 and Edge 159 on Windows 11, with real mouse events, the three videos of the repository and certificate errors ignored. **41 checks, all passing in both**:
+
+- registration, and the commands to one screen and to all, checked on the `<video>` element and in the admin;
+- the opacity slider dragged with the mouse: the screen follows, and both end on the same value;
+- a second tab of the same browser: own id and nickname, also after a reload, and the first screen is not disturbed;
+- **CR-10**: the connection cut by a proxy that keeps the old one open towards the server. The screen comes back with the same id, nickname and video, with no duplicate in the admin, also if the page is reloaded;
+- **CR-31**: the server process killed and started again. The screens come back by themselves with the same id, video and opacity, still playing;
+- a video that cannot be loaded: error on the screen, `unknown` in the admin, and *Play* recovers it;
+- the token form: wrong token, right token, reload, "Esci";
+- the pages next to the old Create React App build: same elements, positions and styles;
+- no JavaScript exception and no Content Security Policy violation.
+
+It found one problem, which is not new: the fade to white (CR-45). The "Not verified: a real browser" notes of the reviews above are superseded by this run. The script is not in the repository: a permanent harness is still [A4](BACKLOG.md#a4).
+
+**Not verified:** phones, tablets, Safari, Firefox, the oldest browsers in the target list, fullscreen, a real network drop, the Docker image.
