@@ -92,7 +92,7 @@ remote-video-handler/
 │   └── src/  App.jsx, App.test.jsx, App.css, identity.js (id, nickname and secret in the browser), index.jsx, serviceWorkerRegistration.js
 └── admin-frontend/           # React admin dashboard (served at /admin)
     ├── index.html, vite.config.mjs, public/
-    └── src/  App.jsx, App.test.jsx, App.css, ClientCard.jsx, LoginForm.jsx, index.jsx
+    └── src/  App.jsx, App.test.jsx, App.css, ClientCard.jsx, LoginForm.jsx, icons.jsx, index.jsx
 ```
 
 ## Conventions
@@ -104,6 +104,8 @@ remote-video-handler/
 - **Authorisation:** events that control screens or expose the client list go in `ADMIN_EVENTS` (`sockets/client.socket.js`); REST routes that expose them use `requireAdmin` (`security.js`).
 - **JSDoc:** every module, exported function, route, socket handler and React component has a JSDoc block; shared types live in `protocol.js` (`@typedef`).
 - **Frontends:** function components and hooks. Values read inside socket listeners live in refs that are updated **synchronously in the handler** (not in an effect after the render), so a listener never reads or reports a stale value; the client reports with `emitStatusUpdate({...})`, passing only the fields that changed.
+- **Look of the two apps:** colour means state, never decoration (green playing, amber waiting, red broken); one white button per page, for the main action; rows that share the columns of the global commands, not cards. Controls are at least 44 px high. The font (Barlow Semi Condensed, SIL OFL 1.1) comes from `@fontsource` and is served by us: the Content Security Policy allows no CDN and a show network may have no internet. No `gap` in flex layouts: the oldest target browsers lack it.
+- **Over the video** the client shows as little as possible, because the audience is watching.
 - **Line endings:** `.gitattributes` keeps `*.sh` and `Dockerfile` with LF (needed inside Linux containers).
 
 ## Adding videos

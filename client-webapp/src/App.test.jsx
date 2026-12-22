@@ -22,7 +22,6 @@ beforeEach(() => {
     sessionStorage.clear();
     sockets.length = 0;
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(VIDEOS)));
-    vi.stubGlobal('alert', vi.fn());
     for (const level of ['log', 'warn', 'error']) vi.spyOn(console, level).mockImplementation(() => {});
 
     // jsdom has no media playback: `play` and `pause` keep `paused` up to date
@@ -98,7 +97,7 @@ const loadedData = () => act(async () => { fireEvent.loadedData(video()); });
 // ---------------------------------------------------------------------------
 
 describe('nickname form', () => {
-    const input = () => screen.getByPlaceholderText('Es: Il tuo nickname');
+    const input = () => screen.getByPlaceholderText('Es: Palco sinistro');
     const type = (value) => fireEvent.change(input(), { target: { value } });
 
     test('is shown on first start, without connecting', async () => {
@@ -115,9 +114,12 @@ describe('nickname form', () => {
             type(value);
             fireEvent.click(screen.getByRole('button', { name: 'Connetti' }));
         }
-        expect(alert).toHaveBeenCalledTimes(2);
+        expect(screen.getByRole('alert')).toBeTruthy();
+        expect(document.activeElement).toBe(screen.getByPlaceholderText('Es: Palco sinistro'));
         expect(localStorage.getItem('nickname')).toBeNull();
         expect(sockets).toHaveLength(0);
+        type('P');
+        expect(screen.queryByRole('alert')).toBeNull();
     });
 
     test('saves the trimmed nickname and connects to the page\'s server', async () => {
@@ -174,9 +176,9 @@ describe('registration', () => {
         const secret = emitted(socket, 'registerClient')[0][0].clientSecret;
         await command(socket, 'updateState', { clientId: 'client-new', nickname: 'Schermo 1-42' });
         await act(async () => { socket.drop(); });
-        expect(screen.getByText('Stato: Disconnesso')).toBeTruthy();
+        expect(screen.getByText('Disconnesso')).toBeTruthy();
         await act(async () => { socket.open(); });
-        expect(screen.getByText('Stato: Connesso')).toBeTruthy();
+        expect(screen.getByText('Connesso')).toBeTruthy();
         expect(emitted(socket, 'registerClient').at(-1)[0])
             .toEqual({ suggestedId: 'client-new', nickname: 'Schermo 1-42', clientSecret: secret });
         expect(sockets).toHaveLength(1);
@@ -210,7 +212,7 @@ describe('registration', () => {
         vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
         vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
         render(<App />);
-        fireEvent.change(screen.getByPlaceholderText('Es: Il tuo nickname'), { target: { value: 'Palco' } });
+        fireEvent.change(screen.getByPlaceholderText('Es: Palco sinistro'), { target: { value: 'Palco' } });
         fireEvent.click(screen.getByRole('button', { name: 'Connetti' }));
         const socket = sockets.at(-1);
         await act(async () => { socket.open(); });
@@ -225,13 +227,13 @@ describe('registration', () => {
     test('a connection error is shown', async () => {
         const { socket } = await start();
         await server(socket, 'connect_error', new Error('xhr poll error'));
-        expect(screen.getByText('Stato: Errore di connessione')).toBeTruthy();
+        expect(screen.getByText('Errore di connessione')).toBeTruthy();
     });
 
     test('a nickname changed by the server is shown and saved', async () => {
         const { socket } = await start();
         await server(socket, 'nicknameUpdated', 'Schermo 1-7');
-        expect(screen.getByText('Nickname: Schermo 1-7')).toBeTruthy();
+        expect(screen.getByText('Schermo 1-7')).toBeTruthy();
         expect(localStorage.getItem('nickname')).toBe('Schermo 1-7');
         for (const value of ['', null, 5]) await server(socket, 'nicknameUpdated', value);
         expect(localStorage.getItem('nickname')).toBe('Schermo 1-7');
@@ -260,8 +262,8 @@ describe('updateState', () => {
         await command(socket, 'updateState', { clientId: 'client-new', nickname: 'Schermo 9', opacity: 0.4 });
         expect(localStorage.getItem('clientId')).toBe('client-new');
         expect(localStorage.getItem('nickname')).toBe('Schermo 9');
-        expect(screen.getByText('ID Client: client-new')).toBeTruthy();
-        expect(screen.getByText('Nickname: Schermo 9')).toBeTruthy();
+        expect(screen.getByText('client-new')).toBeTruthy();
+        expect(screen.getByText('Schermo 9')).toBeTruthy();
         expect(video().src).toBe(`${ORIGIN}/videos/a.mp4`);
         expect(video().muted).toBe(true);
         expect(video().loop).toBe(true);
@@ -279,7 +281,8 @@ describe('updateState', () => {
         const { socket } = await start();
         await command(socket, 'updateState', { videoId: null, videoFilename: null });
         expect(video()).toBeNull();
-        expect(screen.getByText('Nessun video selezionato. ID Client: client-abc')).toBeTruthy();
+        expect(screen.getByText('In attesa di un video dalla regia')).toBeTruthy();
+        expect(screen.getByText('client-abc')).toBeTruthy();
     });
 
     test('"playing" starts the video once it has loaded', async () => {
@@ -490,7 +493,7 @@ describe('video catalog', () => {
     test('is read from /api/videos and reported as complete', async () => {
         const { socket } = await start();
         expect(fetch).toHaveBeenCalledWith(`${ORIGIN}/api/videos`);
-        expect(screen.getByText('COMPLETE')).toBeTruthy();
+        expect(screen.queryByText(/catalogo/i)).toBeNull();
         await command(socket, 'updateState');
         expect(emitted(socket, 'clientStatusUpdate').at(-1)).toEqual(['client-abc', CATALOG]);
     });
@@ -500,7 +503,7 @@ describe('video catalog', () => {
         fetch.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
         const { socket } = await start();
         await command(socket, 'updateState');
-        expect(screen.getByText('PENDING')).toBeTruthy();
+        expect(screen.getByText('Lettura del catalogo video')).toBeTruthy();
         expect(reports(socket)).toEqual([]);
         await act(async () => { answer(jsonResponse(VIDEOS)); });
         expect(reports(socket)).toEqual([CATALOG]);
@@ -517,7 +520,7 @@ describe('video catalog', () => {
         const { socket } = await start();
         reports(socket);
         await act(async () => { answer(); });
-        expect(screen.getByText('ERROR')).toBeTruthy();
+        expect(screen.getByText('Catalogo video non letto')).toBeTruthy();
         expect(reports(socket)).toEqual([{ videoDownloadStatus: 'error', error: message }]);
     });
 });
@@ -538,5 +541,95 @@ describe('fullscreen', () => {
             delete document.documentElement.requestFullscreen;
             delete document.fullscreenElement;
         }
+    });
+
+    test('the hint is there only where it can be asked for, and not in fullscreen', async () => {
+        const hint = () => screen.queryByText('Tocca o clicca per lo schermo intero');
+        const first = await start();
+        expect(hint()).toBeNull();
+        first.view.unmount();
+        document.documentElement.requestFullscreen = vi.fn(async () => {});
+        try {
+            await start();
+            expect(hint()).toBeTruthy();
+            Object.defineProperty(document, 'fullscreenElement', { value: document.documentElement, configurable: true });
+            fireEvent(document, new Event('fullscreenchange'));
+            expect(hint()).toBeNull();
+        } finally {
+            delete document.documentElement.requestFullscreen;
+            delete document.fullscreenElement;
+        }
+    });
+});
+
+describe('information over the video', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    const page = () => document.querySelector('.App');
+    const isQuiet = () => page().classList.contains('is-quiet');
+    const wait = (ms) => act(async () => { vi.advanceTimersByTime(ms); });
+
+    async function quiet() {
+        vi.useFakeTimers();
+        const { socket } = await loaded({ playing: true });
+        expect(isQuiet()).toBe(false);
+        await wait(5000);
+        expect(isQuiet()).toBe(true);
+        return socket;
+    }
+
+    test('goes away after 5 s, comes back with a tap', async () => {
+        await quiet();
+        for (const wake of [
+            () => fireEvent.click(page()),
+            () => fireEvent.touchStart(page()),
+        ]) {
+            await wake();
+            expect(isQuiet()).toBe(false);
+            await wait(4999);
+            expect(isQuiet()).toBe(false);
+            await wait(1);
+            expect(isQuiet()).toBe(true);
+        }
+    });
+
+    test('commands and a lost connection do not show it to the audience', async () => {
+        const socket = await quiet();
+        for (const [name, extra] of [['pause'], ['play'], ['setOpacity', { opacity: 0.5 }]]) {
+            await command(socket, name, extra);
+            expect(isQuiet(), name).toBe(true);
+        }
+        await command(socket, 'changeVideoAndPlay', { videoId: 'b.mp4', videoFilename: 'b.mp4' });
+        expect(isQuiet()).toBe(true);
+        await act(async () => { socket.drop(); });
+        expect(isQuiet()).toBe(true);
+        fireEvent.click(page());
+        expect(isQuiet()).toBe(false);
+        expect(screen.getByText('Disconnesso').className).toBe('problem');
+    });
+
+    test('comes back when the pointer really moves', async () => {
+        await quiet();
+        const move = (screenX) => fireEvent.mouseMove(page(), { screenX, screenY: 5 });
+        move(10);
+        move(10);
+        expect(isQuiet()).toBe(true);
+        move(11);
+        expect(isQuiet()).toBe(false);
+    });
+
+    test('stays while the video does not work', async () => {
+        await quiet();
+        Object.defineProperty(video(), 'error', { value: { code: 4 }, configurable: true });
+        await act(async () => { fireEvent.error(video()); });
+        await wait(60000);
+        expect(isQuiet()).toBe(false);
+    });
+
+    test('stays while there is no video', async () => {
+        vi.useFakeTimers();
+        await start();
+        await wait(60000);
+        expect(isQuiet()).toBe(false);
     });
 });

@@ -18,23 +18,23 @@ function LoginForm({ message, onSubmit }) {
     };
 
     return (
-        <div className="AdminApp">
-            <h1>Dashboard Amministratore</h1>
-            <form className="controls-section admin-login" onSubmit={handleSubmit}>
-                <h2>Accesso</h2>
-                <p>{message}</p>
-                <label htmlFor="admin-token">Token admin:</label>
+        <form className="login" onSubmit={handleSubmit}>
+            <h1>Regia</h1>
+            <p>{message}</p>
+            <label htmlFor="admin-token">Token admin</label>
+            <div className="login-row">
                 <input
                     id="admin-token"
+                    className="text-field"
                     type="password"
                     autoComplete="current-password"
                     autoFocus
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
                 />
-                <button type="submit">Entra</button>
-            </form>
-        </div>
+                <button className="primary" type="submit">Entra</button>
+            </div>
+        </form>
     );
 }
 

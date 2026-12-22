@@ -1,37 +1,36 @@
+* {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
   background-color: #000; /* Dietro la pagina: abbassando l'opacità si sfuma verso il nero */
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+  color: #f3f2ee;
+  font: 500 16px/1.35 'Barlow Semi Condensed', 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
   overflow: hidden; /* Nasconde le barre di scorrimento */
 }
 
+h1, p {
+  margin: 0;
+}
+
+/* `fixed` e non `100vh`: sui telefoni 100vh comprende la barra del browser e
+   la pagina risultava più alta dello schermo visibile. */
 .App {
-  text-align: center;
-  width: 100vw;
-  height: 100vh;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  background-color: #282c34;
-  color: white;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background-color: #141414;
   transition: opacity 0.5s ease-in-out; /* Transizione per l'opacità */
 }
 
-.App-header {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-size: calc(10px + 2vmin);
-  color: white;
-  position: relative; /* Per posizionare il video e l'overlay */
-  width: 100%;
-  height: 100%;
+.App.is-quiet {
+  cursor: none;
 }
 
 .fullscreen-video {
@@ -41,89 +40,122 @@ body {
   width: 100%;
   height: 100%;
   object-fit: cover; /* Assicura che il video copra l'intera area */
-  z-index: 0;
 }
+
+/* Informazioni sullo schermo: in basso a sinistra, sopra il video */
 
 .overlay-info {
   position: absolute;
-  top: 20px;
-  left: 20px;
-  background: rgba(0, 0, 0, 0.5);
-  padding: 10px 20px;
-  border-radius: 5px;
-  font-size: 0.8em;
-  z-index: 1; /* Sopra il video */
-  text-align: left;
+  bottom: 0;
+  left: 0;
+  max-width: 100%;
+  padding: 16px 24px 18px;
+  background: rgba(20, 20, 20, 0.88);
+  color: #c9c8c2;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  transition: opacity 0.3s;
 }
 
-.overlay-info p {
-  margin: 5px 0;
+.is-quiet .overlay-info {
+  opacity: 0;
+  pointer-events: none;
 }
 
-/* Stili per il pulsante fullscreen, se decidessi di renderlo visibile */
-.overlay-info button {
-  background-color: #61dafb;
-  border: none;
-  color: white;
-  padding: 10px 20px;
-  text-align: center;
-  text-decoration: none;
-  display: inline-block;
-  font-size: 16px;
-  margin-top: 10px;
+.overlay-info h1 {
+  color: #f3f2ee;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.overlay-info .problem {
+  color: #ff7566;
+  font-weight: 600;
+}
+
+.overlay-info .screen-id {
+  font-size: 14px;
+}
+
+/* Senza video il nome è grande: si riconosce lo schermo dal fondo della sala */
+.is-idle .overlay-info {
+  padding: 6vmin;
+  background: none;
+  font-size: 18px;
+}
+
+.is-idle .overlay-info h1 {
+  margin-bottom: 2vmin;
+  font-size: 40px;
+  font-size: 13vmin;
+  line-height: 1;
+}
+
+/* Scelta del nome. In alto: la tastiera del telefono copre la metà bassa. */
+
+.name-form {
+  max-width: 480px;
+  padding: 12vh 24px 0;
+}
+
+.name-form h1 {
+  margin-bottom: 8px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.name-form p {
+  color: #a5a49e;
+}
+
+.name-form .name-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-gap: 8px;
+  margin: 24px 0 10px;
+}
+
+.name-form input,
+.name-form button {
+  height: 48px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.name-form input {
+  width: 100%;
+  padding: 0 14px;
+  border: 1px solid #75746e;
+  background: #2d2d2b;
+  color: inherit;
+}
+
+.name-form input::placeholder {
+  color: #a5a49e;
+  opacity: 1;
+}
+
+.name-form button {
+  padding: 0 20px;
+  background: #f3f2ee;
+  color: #141414;
+  font-weight: 600;
   cursor: pointer;
-  border-radius: 5px;
 }
 
-/* Nuovi stili per la schermata di input del nome */
-.name-input-screen {
-    background-color: #20232a; /* Sfondo leggermente più scuro */
+.name-form button:hover {
+  background: #fff;
 }
 
-.name-input-container {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 30px;
-    background: #333;
-    border-radius: 10px;
-    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+.name-form input:focus,
+.name-form button:focus {
+  outline: 2px solid #f3f2ee;
+  outline-offset: 2px;
 }
 
-.name-input-container h1 {
-    margin-bottom: 20px;
-    font-size: 1.8em;
-    color: #61dafb;
-}
-
-.name-input-container input[type="text"] {
-    padding: 12px 15px;
-    margin-bottom: 15px;
-    border: 1px solid #555;
-    border-radius: 5px;
-    font-size: 1em;
-    width: 250px;
-    background-color: #444;
-    color: white;
-    outline: none;
-}
-
-.name-input-container input[type="text"]::placeholder {
-    color: #aaa;
-}
-
-.name-input-container button {
-    background-color: #61dafb;
-    color: white;
-    padding: 12px 25px;
-    border: none;
-    border-radius: 5px;
-    font-size: 1.1em;
-    cursor: pointer;
-    transition: background-color 0.2s ease;
-}
-
-.name-input-container button:hover {
-    background-color: #4fa3d1;
+.name-form .problem {
+  color: #ff7566;
 }

@@ -18,6 +18,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import ClientCard from './ClientCard';
 import LoginForm from './LoginForm';
+import { PlayIcon, PauseIcon } from './icons';
 import './App.css';
 
 /**
@@ -84,10 +85,10 @@ const storeToken = (token) => {
 /**
  * Root component of the admin dashboard.
  *
- * Global panel: play/pause all, choose a video and load+play it on all
- * clients. Per client: status, video selector, opacity slider (throttled with
- * trailing emit), "Carica e Avvia" and play/pause (enabled once the client
- * reports `videoDownloadStatus === 'complete'`).
+ * Global commands, always in sight: play/pause all, choose a video and
+ * load+play it on all clients. Then one row per client: status, opacity slider
+ * (throttled with trailing emit), video selector, "Carica e avvia" and
+ * play/pause (enabled once the client reports `videoDownloadStatus === 'complete'`).
  *
  * @returns {JSX.Element}
  */
@@ -284,35 +285,35 @@ function App() {
         setClientSelectedVideos(prev => ({ ...prev, [clientId]: videoId }));
     };
 
+    const connectedCount = clients.filter(client => client.status === 'Connesso').length;
+
     if (authError) return <LoginForm message={AUTH_MESSAGES[authError]} onSubmit={handleLogin} />;
 
     return (
         <div className="AdminApp">
-            <h1>Dashboard Amministratore</h1>
-            <p>
-                Server:{' '}
-                <span className={isConnected ? 'status-connesso' : 'status-disconnesso'}>
-                    {isConnected ? 'Connesso' : 'Disconnesso'}
-                </span>
-            </p>
-            {adminToken && (
-                <button className="admin-logout" onClick={handleLogout}>Esci</button>
-            )}
-            {videosError && (
-                <p className="status-error">{videosError}</p>
-            )}
+            <header className="topbar">
+                <h1>Regia</h1>
+                <p className={`server-status${isConnected ? '' : ' is-down'}`} role="status">
+                    {isConnected ? 'Server connesso' : 'Server disconnesso'}
+                </p>
+                {adminToken && (
+                    <button className="logout" onClick={handleLogout}>Esci</button>
+                )}
+            </header>
 
-            <div className="controls-section">
-                <h2>Pannello di Controllo Globale</h2>
-
-                <div className="global-controls-panel">
-                    <button disabled={!isConnected} onClick={() => sendCommand('all', 'play', selectedVideoId)}>▶️ Play Tutti</button>
-                    <button disabled={!isConnected} onClick={() => sendCommand('all', 'pause', selectedVideoId)}>⏸️ Pausa Tutti</button>
+            <section className="master">
+                <h2>Tutti gli schermi</h2>
+                <div className="master-transport">
+                    <button disabled={!isConnected} onClick={() => sendCommand('all', 'play', selectedVideoId)}>
+                        <PlayIcon /><span>Play tutti</span>
+                    </button>
+                    <button disabled={!isConnected} onClick={() => sendCommand('all', 'pause', selectedVideoId)}>
+                        <PauseIcon /><span>Pausa tutti</span>
+                    </button>
                 </div>
-
-                <div className="video-selection">
-                    <label>Video Globale:</label>
+                <div className="load">
                     <select
+                        aria-label="Video per tutti gli schermi"
                         value={selectedVideoId}
                         onChange={(e) => setSelectedVideoId(e.target.value)}
                         disabled={videos.length === 0}
@@ -322,20 +323,29 @@ function App() {
                         ))}
                     </select>
                     <button
+                        className="primary"
                         disabled={!isConnected || !selectedVideoId}
                         onClick={() => sendCommand('all', 'changeVideoAndPlay', selectedVideoId)}
                     >
-                        Carica e Avvia su Tutti
+                        Carica e avvia su tutti
                     </button>
                 </div>
-            </div>
+            </section>
 
-            <div className="clients-section">
-                <h2>Client Connessi</h2>
+            {videosError && (
+                <p className="video-list-error" role="alert">{videosError}</p>
+            )}
+
+            <main className={isConnected ? undefined : 'is-stale'}>
+                <div className="list-head">
+                    <h2>{clients.length === 0 ? 'Schermi' : `Schermi collegati: ${connectedCount} su ${clients.length}`}</h2>
+                    {clients.length > 0 && <span aria-hidden="true">Opacità</span>}
+                    {clients.length > 0 && <span aria-hidden="true">Video da caricare</span>}
+                </div>
                 {clients.length === 0 ? (
-                    <p>Nessun client connesso.</p>
+                    <p className="empty">Nessuno schermo collegato. Apri {SERVER_URL}/client sul dispositivo da usare come schermo.</p>
                 ) : (
-                    <ul className="client-list">
+                    <ul className="screens">
                         {clients.map(client => {
                             const { clientId } = client;
                             const videoId = videoForClient(client);
@@ -356,7 +366,7 @@ function App() {
                         })}
                     </ul>
                 )}
-            </div>
+            </main>
         </div>
     );
 }

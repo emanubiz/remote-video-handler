@@ -1,383 +1,534 @@
+/*
+ * The dashboard is a control surface used in dark rooms, often from a phone.
+ * - Colour means state, never decoration: green playing, amber waiting, red broken.
+ * - Rows, not cards: the global commands and every screen share the same columns.
+ * - `gap` in flex layouts is missing in the oldest targets (vite.shared.mjs):
+ *   spacing comes from grid.
+ */
+:root {
+    --bg: #141414;
+    --surface: #1f1f1e;
+    --control: #2d2d2b;
+    --control-hover: #3a3a37;
+    --line: #333331;
+    --ink: #f3f2ee;
+    --muted: #a5a49e;
+    --playing: #62d58f;
+    --waiting: #efb54a;
+    --broken: #ff7566;
+    --side: 24px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
 body {
     margin: 0;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    font: 500 16px/1.35 'Barlow Semi Condensed', 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    background: #0f172a;
-    color: #e2e8f0;
-    min-height: 100vh;
-    padding: 20px;
+    -webkit-text-size-adjust: 100%;
 }
 
-.AdminApp {
-    padding: 30px;
-    max-width: 1200px;
-    margin: 0 auto;
-    background: #1e293b;
-    border-radius: 12px;
-    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
-}
-
-h1 {
-    text-align: center;
-    margin-bottom: 30px;
-    font-size: 2.2em;
-    font-weight: 700;
-    color: #e0f2fe;
-}
-
-h2 {
-    color: #f1f5f9;
-    margin-bottom: 20px;
-    font-size: 1.2em;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    border-bottom: 1px solid #334155;
-    padding-bottom: 10px;
-}
-
-.controls-section, .clients-section {
-    margin-bottom: 25px;
-    padding: 20px;
-    border-radius: 10px;
-    background: #334155;
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
-}
-
-.controls-section div {
-    margin-bottom: 15px;
-    display: flex;
-    align-items: center;
-    gap: 15px;
-}
-
-.controls-section label {
-    font-weight: 500;
-    min-width: 120px;
-    color: #cbd5e1;
-    font-size: 0.9em;
-}
-
-.controls-section select {
-    flex-grow: 1;
-    padding: 10px 12px;
-    border: 1px solid #475569;
-    border-radius: 8px;
-    background: #1e293b;
-    color: #e2e8f0;
-    font-size: 0.9em;
-    cursor: pointer;
-}
-
-.controls-section select:focus {
-    outline: none;
-    border-color: #60a5fa;
-}
-
-.controls-section select:disabled {
-    background: #1e293b;
-    color: #64748b;
-    cursor: not-allowed;
-    opacity: 0.8;
-}
-
-.controls-section button {
-    background: #60a5fa;
-    color: white;
-    border: none;
-    padding: 10px 20px;
-    border-radius: 8px;
-    cursor: pointer;
-    font-weight: 500;
-    font-size: 0.85em;
-    text-transform: uppercase;
-}
-
-.controls-section button:hover {
-    background: #3b82f6;
-}
-
-.video-actions button {
-    min-width: 140px;
-    font-size: 0.9em;
-}
-
-.play-pause-btn {
-    background: #22c55e !important;
-}
-
-.play-pause-btn:hover {
-    background: #16a34a !important;
-}
-
-.client-list {
-    list-style: none;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(450px, 1fr));
-    gap: 20px;
-}
-
-.client-item {
-    background: #334155;
-    border: 1px solid #475569;
-    border-left: 5px solid #60a5fa;
-    border-radius: 8px;
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
-}
-
-.client-item h3 {
-    margin: 0 0 10px 0;
-    color: #f1f5f9;
-    font-size: 1.05em;
-    font-weight: 600;
-}
-
-.client-item p {
+h1, h2, h3, p, ul {
     margin: 0;
-    font-size: 0.85em;
-    color: #94a3b8;
-    display: flex;
+    padding: 0;
+    font-size: inherit;
+    font-weight: inherit;
+}
+
+/* Controls */
+
+button, select, input {
+    font: inherit;
+    color: inherit;
+}
+
+button, select, .text-field {
+    height: 44px;
+    border: 0;
+    border-radius: 4px;
+    background-color: var(--control);
+}
+
+button {
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
-}
-
-.client-video-selection {
-    margin: 10px 0;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px;
-    background: #1e293b;
-    border-radius: 8px;
-    border: 1px solid #475569;
-}
-
-.client-video-selection label {
-    font-weight: 500;
-    min-width: 100px;
-    color: #cbd5e1;
-    font-size: 0.85em;
-}
-
-.client-video-selection select {
-    flex-grow: 1;
-    padding: 8px 10px;
-    border: 1px solid #475569;
-    border-radius: 6px;
-    background: #0f172a;
-    color: #e2e8f0;
-    cursor: pointer;
-    font-size: 0.85em;
-}
-
-.client-video-selection select:disabled {
-    background: #1e293b;
-    color: #64748b;
-    cursor: not-allowed;
-}
-
-.client-video-selection select:focus {
-    outline: none;
-    border-color: #60a5fa;
-}
-
-.client-opacity-control {
-    margin: 10px 0;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px;
-    background: #1e293b;
-    border-radius: 8px;
-    border: 1px solid #475569;
-}
-
-.client-opacity-control label {
-    font-weight: 500;
-    min-width: 100px;
-    color: #cbd5e1;
-    font-size: 0.85em;
-}
-
-.client-opacity-control input[type="range"] {
-    flex-grow: 1;
-}
-
-.client-item .client-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 10px;
-    flex-wrap: wrap;
-}
-
-.client-item .client-actions button {
-    background: #60a5fa;
-    color: white;
-    border: none;
-    padding: 8px 15px;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 0.8em;
-    font-weight: 500;
-    text-transform: uppercase;
-    flex: 1;
-    min-width: 100px;
-}
-
-.client-item .client-actions button:hover {
-    background: #3b82f6;
-}
-
-.client-item .client-actions .play-pause-btn {
-    flex: 1.5;
-}
-
-.status-pending { color: #f59e0b; font-weight: 600; padding: 3px 8px; background: rgba(245, 158, 11, 0.2); border-radius: 4px; font-size: 0.75em; text-transform: uppercase; }
-.status-complete { color: #22c55e; font-weight: 600; padding: 3px 8px; background: rgba(34, 197, 94, 0.2); border-radius: 4px; font-size: 0.75em; text-transform: uppercase; }
-.status-error { color: #ef4444; font-weight: 600; padding: 3px 8px; background: rgba(239, 68, 68, 0.2); border-radius: 4px; font-size: 0.75em; text-transform: uppercase; }
-
-.ready-icon, .error-icon { font-size: 1em; margin-left: 3px; }
-.ready-icon { color: #22c55e; }
-.error-icon { color: #ef4444; }
-
-button:disabled {
-    background: #475569 !important;
-    color: #94a3b8 !important;
-    cursor: not-allowed;
-    opacity: 0.7;
-}
-
-.status-connesso { color: #22c55e; font-weight: 600; padding: 3px 8px; background: rgba(34, 197, 94, 0.2); border-radius: 4px; font-size: 0.75em; text-transform: uppercase; }
-.status-disconnesso { color: #ef4444; font-weight: 600; padding: 3px 8px; background: rgba(239, 68, 68, 0.2); border-radius: 4px; font-size: 0.75em; text-transform: uppercase; }
-
-.status-playing { color: #22c55e; font-weight: 500; font-size: 0.8em; text-transform: uppercase; }
-.status-paused, .status-ended, .status-stopped { color: #f59e0b; font-weight: 500; font-size: 0.8em; text-transform: uppercase; }
-
-
-/* Pannello di Controllo Globale */
-.global-controls-panel {
-    display: flex;
     justify-content: center;
-    align-items: center;
-    gap: 20px;
-    padding: 20px;
-    margin-bottom: 25px;
-    background: #283447; /* Sfondo leggermente diverso */
-    border-radius: 12px;
-}
-
-.control-button {
-    width: 60px;
-    height: 60px;
-    border-radius: 50%; /* Pulsanti rotondi */
-    border: none;
-    background-color: #475569;
-    color: #e0f2fe;
-    font-size: 28px; /* Icona più grande */
+    padding: 0 16px;
+    font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    transition: all 0.2s ease-in-out;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
 }
 
-.control-button:hover {
-    background-color: #60a5fa;
-    transform: scale(1.1);
-}
-
-.control-button:active {
-    transform: scale(1.05);
-}
-
-.control-button.play {
-    background-color: #22c55e;
-}
-.control-button.play:hover {
-    background-color: #16a34a;
-}
-
-.control-button.pause {
-    background-color: #f59e0b;
-}
-.control-button.pause:hover {
-    background-color: #d97706;
-}
-
-.control-button:disabled {
-    background: #334155 !important;
-    color: #64748b !important;
-    cursor: not-allowed;
-    transform: scale(1);
-    opacity: 0.6;
-}
-
-
-/* Responsive */
-@media (max-width: 1024px) {
-    .client-list {
-        grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+/* Not on touch screens, where it would stay on after a tap. */
+@media (hover: hover) {
+    button:hover, select:hover {
+        background-color: var(--control-hover);
     }
 }
 
-@media (max-width: 768px) {
-    .AdminApp { padding: 20px; }
-    h1 { font-size: 1.8em; }
-    h2 { font-size: 1.1em; }
-    .controls-section div { flex-direction: column; align-items: stretch; }
-    .controls-section button { width: 100%; }
-    .client-list {
-        grid-template-columns: 1fr;
+button:active {
+    background-color: #4a4a46;
+}
+
+button.primary {
+    background-color: var(--ink);
+    color: var(--bg);
+}
+
+@media (hover: hover) {
+    button.primary:hover {
+        background-color: #fff;
     }
-    .client-video-selection { flex-direction: column; align-items: stretch; }
-    .client-opacity-control { flex-direction: column; align-items: stretch; }
-    .client-item .client-actions { flex-direction: column; }
-    .client-item .client-actions button { width: 100%; }
 }
 
-/* Admin token form (shown when the server has ADMIN_TOKEN set) */
-.admin-login {
-    max-width: 420px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+button.primary:active {
+    background-color: #cfcec8;
 }
 
-.admin-login input {
-    padding: 10px 12px;
-    border: 1px solid #475569;
-    border-radius: 8px;
-    background: #1e293b;
-    color: #e2e8f0;
-    font-size: 1em;
+button .icon + span {
+    margin-left: 8px;
 }
 
-.admin-login input:focus {
+.icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: currentColor;
+}
+
+select {
+    width: 100%;
+    min-width: 0;
+    padding: 0 36px 0 12px;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a5a49e' stroke-width='2'/%3E%3C/svg%3E");
+    background-position: right 13px center;
+    background-size: 12px 8px;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+button:disabled, select:disabled, input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* The second rule removes the ring after a click, where `:focus-visible` exists. */
+button:focus, select:focus, input:focus {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+}
+
+button:focus:not(:focus-visible), input[type='range']:focus:not(:focus-visible) {
     outline: none;
-    border-color: #60a5fa;
 }
 
-.admin-logout {
-    display: block;
-    margin: -15px 0 15px auto;
+/* Top line */
+
+.topbar {
+    display: flex;
+    align-items: center;
+    height: 56px;
+    padding: 0 var(--side);
+}
+
+.topbar h1 {
+    margin-right: auto;
+    font-size: 20px;
+    font-weight: 600;
+}
+
+.server-status {
+    color: var(--muted);
+}
+
+.server-status.is-down {
+    padding: 4px 10px;
+    border-radius: 4px;
+    background: var(--broken);
+    color: var(--bg);
+    font-weight: 600;
+}
+
+.logout {
+    height: 44px;
+    margin: 0 -12px 0 8px;
+    padding: 0 12px;
     background: transparent;
-    color: #94a3b8;
-    border: 1px solid #475569;
-    padding: 6px 14px;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: 0.8em;
-    text-transform: uppercase;
+    color: var(--muted);
 }
 
-.admin-logout:hover {
-    color: #e2e8f0;
-    border-color: #94a3b8;
+@media (hover: hover) {
+    .logout:hover {
+        background: transparent;
+        color: var(--ink);
+    }
+}
+
+.video-list-error {
+    padding: 12px var(--side);
+    color: var(--broken);
+}
+
+/* The columns shared by the global commands and the screens */
+
+.master, .list-head, .screen {
+    display: grid;
+    grid-template-columns: minmax(0, 11fr) minmax(0, 9fr) minmax(0, 15fr);
+    grid-column-gap: 40px;
+    align-items: center;
+    padding: 0 var(--side);
+}
+
+.master {
+    position: -webkit-sticky;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-top: 14px;
+    padding-bottom: 14px;
+    background: var(--surface);
+}
+
+.master h2 {
+    font-size: 20px;
+    font-weight: 600;
+}
+
+.master-transport {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-gap: 8px;
+}
+
+/* The last two columns of a screen are as wide as the global button: 124 + 8 + 52. */
+.load {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 184px;
+    grid-gap: 8px;
+}
+
+.screen .load {
+    grid-template-columns: minmax(0, 1fr) 124px 52px;
+}
+
+.list-head {
+    padding-top: 28px;
+    padding-bottom: 8px;
+    color: var(--muted);
+}
+
+/* Screens */
+
+.screens {
+    list-style: none;
+}
+
+.screen {
+    min-height: 84px;
+    padding-top: 14px;
+    padding-bottom: 14px;
+    border-top: 1px solid var(--line);
+}
+
+.screen:last-child {
+    border-bottom: 1px solid var(--line);
+}
+
+.screen h3 {
+    overflow: hidden;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.screen.is-offline h3 {
+    color: var(--muted);
+}
+
+.screen-meta {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.screen-meta span {
+    margin-right: 12px;
+}
+
+.screen-id {
+    display: block;
+    font-size: 14px;
+}
+
+.state {
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.state::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 7px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+/* Server unreachable: the rows show the last known state, not the current one. */
+.is-stale .screen-meta {
+    opacity: 0.55;
+}
+
+.state-playing { color: var(--playing); }
+.state-waiting { color: var(--waiting); }
+.state-broken { color: var(--broken); }
+.is-stale .state { color: var(--muted); }
+
+.play-pause {
+    padding: 0;
+}
+
+.empty {
+    padding: 28px var(--side);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+}
+
+/* Opacity fader */
+
+.fader {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px;
+    grid-column-gap: 12px;
+    align-items: center;
+}
+
+.fader label {
+    display: none;
+}
+
+.fader output {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.fader input {
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    background: transparent;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+    touch-action: pan-y;
+}
+
+.fader input::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(to right, var(--ink) var(--level), var(--control-hover) var(--level));
+}
+
+.fader input::-webkit-slider-thumb {
+    width: 14px;
+    height: 28px;
+    margin-top: -11px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--ink);
+    box-shadow: 0 0 0 3px var(--bg);
+    -webkit-appearance: none;
+}
+
+.fader input::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--control-hover);
+}
+
+.fader input::-moz-range-progress {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--ink);
+}
+
+.fader input::-moz-range-thumb {
+    width: 14px;
+    height: 28px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--ink);
+    box-shadow: 0 0 0 3px var(--bg);
+}
+
+/* Token form */
+
+.login {
+    max-width: 400px;
+    padding: 15vh var(--side) 0;
+}
+
+.login h1 {
+    margin-bottom: 8px;
+    font-size: 28px;
+    font-weight: 600;
+}
+
+.login p {
+    margin-bottom: 28px;
+    color: var(--muted);
+}
+
+.login label {
+    display: block;
+    margin-bottom: 6px;
+}
+
+.login-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-gap: 8px;
+}
+
+.text-field {
+    width: 100%;
+    padding: 0 12px;
+    border: 1px solid #75746e;
+}
+
+/* Low windows (a phone held sideways): no room to keep the commands in sight. */
+@media (max-height: 480px) {
+    .master {
+        position: static;
+    }
+}
+
+/* Narrow windows: a screen takes three short lines, the global commands stay
+   at the bottom, under the thumb. */
+@media (max-width: 859px) {
+    :root {
+        --side: 16px;
+    }
+
+    .AdminApp {
+        padding-bottom: 148px;
+        padding-bottom: calc(148px + env(safe-area-inset-bottom));
+    }
+
+    .master, .screen {
+        display: block;
+    }
+
+    .master {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        top: auto;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-bottom: calc(12px + env(safe-area-inset-bottom));
+        border-top: 1px solid var(--line);
+    }
+
+    .master h2 {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+    }
+
+    .master-transport {
+        margin-bottom: 8px;
+    }
+
+    .master button, .master select {
+        height: 48px;
+    }
+
+    .master .load {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .master .load button {
+        padding: 0 8px;
+    }
+
+    .list-head {
+        display: block;
+        padding-top: 8px;
+    }
+
+    .list-head span {
+        display: none;
+    }
+
+    .screens .screen {
+        padding-top: 16px;
+        padding-bottom: 18px;
+    }
+
+    .fader {
+        grid-template-columns: auto minmax(0, 1fr) 44px;
+        margin: 4px 0;
+    }
+
+    .fader label {
+        display: block;
+        color: var(--muted);
+    }
+
+    button {
+        padding: 0 14px;
+    }
+}
+
+/* Tablets and phones held sideways: the global commands fit in one line. */
+@media (min-width: 600px) and (max-width: 859px) {
+    .AdminApp {
+        padding-bottom: 92px;
+        padding-bottom: calc(92px + env(safe-area-inset-bottom));
+    }
+
+    .master {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        grid-column-gap: 8px;
+    }
+
+    .master-transport {
+        margin-bottom: 0;
+    }
+}
+
+/* The label of the global button does not fit in half of the smallest phones. */
+@media (max-width: 359px) {
+    .master .load {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+}
+
+@media (max-width: 859px) and (max-height: 480px) {
+    .AdminApp {
+        padding-bottom: 0;
+    }
+
+    .master {
+        position: static;
+    }
 }

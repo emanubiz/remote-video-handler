@@ -96,14 +96,16 @@ What remains possible for someone on the same network even with all of the above
 2. Start the server and note the LAN URL printed in the log.
 3. On each screen: open `https://<server-ip>:3000/client`, accept the certificate, type a nickname that identifies the position ("Palco SX", "Schermo 3"). Tap once to go fullscreen.
 4. Disable sleep / auto-lock and battery saver on phones and tablets (they pause videos and drop the connection).
-5. Open `https://<server-ip>:3000/admin`: the top of the page should say *Server: Connesso*, and every screen should appear as **Connesso** with *Catalogo video* **COMPLETE**.
+5. Open `https://<server-ip>:3000/admin`: the top of the page should say *Server connesso*, the count should include every screen (*Schermi collegati: 3 su 3*), and no row should say *Disconnesso*, *Lettura catalogo* or *Catalogo video non letto*.
 6. If using OSC: point Resolume/TouchDesigner to `<server-ip>:9000` and test with `/command/getTargets` (watch the bridge log).
 7. Do a full run: change video on all screens, play/pause, opacity.
 
 ### During the show
 
 - Screens that reload or reconnect get their video, opacity and play/pause state back by themselves. A reloaded page restarts the file from the beginning, one that stayed open goes on from where it is (there is no position sync yet). They retry the connection for as long as it takes, so a screen left on "Disconnesso" needs no action once the network is back.
-- The dashboard shows *Server: Connesso / Disconnesso* at the top; while disconnected its controls are disabled instead of silently doing nothing.
+- The dashboard shows *Server connesso / Server disconnesso* at the top; while disconnected its commands are disabled instead of silently doing nothing, and the rows, dimmed, show the last known state.
+- A screen shows its name and state over the video for 5 seconds when the page opens, then only after a tap (or a mouse movement) or if the video does not work. A lost connection is **not** shown over a video, where the audience would see it: look at the dashboard.
+- Commands sent to a screen marked *Disconnesso* are applied when it comes back.
 - OSC cues sent while the bridge is disconnected from the server are **dropped**, not replayed later: check the bridge log if a cue had no effect.
 - Keep the admin open in one tab only: several admins work, but each one sends its own commands.
 - Watch the server log for `WARN` lines (rejected commands, unknown videos or targets, refused origins, wrong admin tokens, dropped events).

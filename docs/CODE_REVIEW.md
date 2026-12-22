@@ -419,4 +419,39 @@ The production build, served by the real server, was driven through the DevTools
 
 It found one problem, already in the old build and now fixed: **CR-45** (P3), lowering the opacity faded the screen to white, because the page had no background behind it. It is now black: at opacity 0 the screen is `rgb(0,0,0)`, it was `rgb(255,255,255)`. The "Not verified: a real browser" notes of the reviews above are superseded by this run. The script is not in the repository: a permanent harness is still [A4](BACKLOG.md#a4).
 
-**Not verified:** phones, tablets, Safari, Firefox, the oldest browsers in the target list, fullscreen, a real network drop, the Docker image.
+**Not verified:** Safari, the oldest browsers in the target list, the Docker image. Phones, Firefox, fullscreen and a real network drop came later: see [below](#phone-run).
+
+---
+
+<a id="phone-run"></a>
+## Run on a real phone
+
+A Redmi Note 11 Pro 5G with Firefox 160 for Android, over Wi-Fi, against a server with its own state and certificate. Checked with screenshots and with the client list read from the PC:
+
+- registration, play, pause, change of video, and opacity down to full black;
+- the browser closed and reopened, the Wi-Fi off for 15 seconds, 70 seconds in the background, the server stopped for 20: the screen always comes back by itself with the same id and video, with no duplicate. A command sent while it was away is applied when it returns;
+- fullscreen with a tap, and rotation.
+
+It found that the page of the screen was taller than the visible area (`100vh` includes the browser bar): the content was cut at the top, with a black strip at the bottom. Fixed in the redesign.
+
+It also found **CR-46** (P1), older than the redesign: browsers move a slider as soon as a finger lands on it, so scrolling the admin from over an opacity slider changed the opacity of that screen (to 0.26, in the test) in the middle of a show. A touch now counts only when it moves sideways or ends without moving (`useFader` in `ClientCard.jsx`). On the phone: 8 scrolls out of 8 without any `setOpacity`, tap and drag still working.
+
+**Not verified:** Chrome on Android, iPhone, tablets.
+
+---
+
+<a id="redesign"></a>
+## Redesign of the two pages
+
+Same commands, same protocol; what changed is the page.
+
+| Page | Before | Now |
+|------|--------|-----|
+| Admin | Nested cards: on a phone one screen took most of the height, and the first command came almost halfway down the page. | One row per screen, in the same columns as the global commands. These stay in sight: at the top, or at the bottom under the thumb in narrow windows. |
+| Admin | All the buttons looked the same, with emoji that change from device to device. | One white button, *Carica e avvia su tutti*; the icons are drawn. |
+| Admin | Title of the card: the id. State spread over four lines, partly in English. | Title: the nickname. One state, the one that matters: what stops the screen, else what it is playing. |
+| Admin | With the server unreachable, the old states looked current. | The rows are dimmed. The count of connected screens is new. |
+| Screen | Name, id, state and "Clicca/Tocca per Fullscreen" always over the video, also in front of the audience. | Shown for 5 seconds at the start, then after a tap or if the video does not work. A new video or a lost connection does not show them. |
+| Screen | The phone keyboard covered *Connetti*; an empty name opened an `alert`. | Form at the top, message in the page. |
+
+**Verification:** `npm test`; the script of the [run in real browsers](#browser-run), with the new texts, on Chrome 159 and Edge 159: 40 checks, all passing (the comparison with the old build no longer applies). No horizontal scrolling and no control under 44 px from 320 to 1920 px wide. On the phone above: the commands of the admin used by touch on a real screen (load, play, pause, opacity), and the screen in fullscreen.

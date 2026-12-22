@@ -27,6 +27,18 @@ import { store, loadIdentity, loadClientSecret } from './identity';
  */
 const SERVER_URL = window.location.origin;
 
+/** How long the information stays over a video when there is nothing to report. */
+const INFO_VISIBLE_MS = 5000;
+
+/** @returns {Element|null|undefined} The fullscreen element, if any (with vendor fallback). */
+const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+
+/** @returns {Function|undefined} The fullscreen request of this browser; missing on iPhones. */
+const fullscreenRequest = () => {
+    const elem = document.documentElement;
+    return elem.requestFullscreen || elem.webkitRequestFullscreen || elem.msRequestFullscreen;
+};
+
 /**
  * @typedef {object} VideoCommand
  * @property {'updateState'|'play'|'pause'|'changeVideo'|'changeVideoAndPlay'|'setOpacity'} command
@@ -44,8 +56,11 @@ const SERVER_URL = window.location.origin;
  * Root component of the client webapp.
  *
  * Shows the nickname form until a nickname is stored, then a fullscreen,
- * muted, looping `<video>` with a small status overlay. A click/tap anywhere
- * requests fullscreen. The opacity command is applied to the whole page.
+ * muted, looping `<video>`. The name and the state of the screen are shown over
+ * it for a few seconds at the start, then only if the video does not work: the
+ * audience must not see a network problem, the dashboard reports it. A click/tap
+ * anywhere shows them again and requests fullscreen. The opacity command is applied to
+ * the whole page.
  *
  * The Socket.IO connection is created once per registration session. All
  * mutable values read inside socket listeners live in refs updated
@@ -60,6 +75,7 @@ function App() {
     const [clientId, setClientId] = useState(initialClientId);
     const [nickname, setNickname] = useState(initialNickname);
     const [pendingNickname, setPendingNickname] = useState('');
+    const [nicknameMissing, setNicknameMissing] = useState(false);
     const [isRegistered, setIsRegistered] = useState(!!initialNickname);
 
     const [currentVideoFilename, setCurrentVideoFilename] = useState(null);
@@ -67,12 +83,16 @@ function App() {
     const [status, setStatus] = useState('Connessione...');
     const [opacity, setOpacity] = useState(1);
     const [videoDownloadStatus, setVideoDownloadStatus] = useState('pending');
-    const [downloadProgress, setDownloadProgress] = useState({ cachedCount: 0, totalCount: 0 });
     const [mediaError, setMediaError] = useState(null);
+    const [isInfoRecent, setIsInfoRecent] = useState(true);
+    const [isFullscreen, setIsFullscreen] = useState(false);
 
     const videoRef = useRef(null);
     const socketRef = useRef(null);
     const shouldAutoplayAfterLoad = useRef(false);
+    const infoTimerRef = useRef(null);
+    const nicknameInputRef = useRef(null);
+    const pointerRef = useRef(null);
 
     /** Where id and nickname are saved, see {@link loadIdentity}. */
     const identityAreaRef = useRef(initialArea);
@@ -174,13 +194,51 @@ function App() {
      * @returns {void}
      */
     const enterFullscreen = useCallback(() => {
-        if (document.fullscreenElement || document.webkitFullscreenElement) return;
-        const elem = document.documentElement;
-        const request = elem.requestFullscreen || elem.webkitRequestFullscreen || elem.msRequestFullscreen;
+        if (fullscreenElement()) return;
+        const request = fullscreenRequest();
         if (!request) return;
-        Promise.resolve(request.call(elem))
+        Promise.resolve(request.call(document.documentElement))
             .then(() => console.log('[CLIENT] Entrato in modalità Fullscreen.'))
             .catch(e => console.warn('[CLIENT] Fullscreen non consentito:', e.message));
+    }, []);
+
+    /**
+     * Shows the information over the video for {@link INFO_VISIBLE_MS}.
+     *
+     * @returns {void}
+     */
+    const showInfo = useCallback(() => {
+        clearTimeout(infoTimerRef.current);
+        setIsInfoRecent(true);
+        infoTimerRef.current = setTimeout(() => setIsInfoRecent(false), INFO_VISIBLE_MS);
+    }, []);
+
+    /**
+     * Browsers also fire `mousemove` when the page changes under a still
+     * pointer: hiding the information would show it again.
+     */
+    const handleMouseMove = useCallback(({ screenX, screenY }) => {
+        const last = pointerRef.current;
+        pointerRef.current = { screenX, screenY };
+        if (last && (last.screenX !== screenX || last.screenY !== screenY)) showInfo();
+    }, [showInfo]);
+
+    const handleTap = useCallback(() => {
+        showInfo();
+        enterFullscreen();
+    }, [showInfo, enterFullscreen]);
+
+    // At the start only: not at every new video, which would show it to the audience.
+    useEffect(() => {
+        showInfo();
+        return () => clearTimeout(infoTimerRef.current);
+    }, [showInfo, isRegistered]);
+
+    useEffect(() => {
+        const update = () => setIsFullscreen(!!fullscreenElement());
+        const events = ['fullscreenchange', 'webkitfullscreenchange'];
+        events.forEach(name => document.addEventListener(name, update));
+        return () => events.forEach(name => document.removeEventListener(name, update));
     }, []);
 
     /**
@@ -205,7 +263,6 @@ function App() {
             videoDownloadStatusRef.current = 'complete';
             downloadProgressRef.current = progress;
             setVideoDownloadStatus('complete');
-            setDownloadProgress(progress);
             emitStatusUpdate({
                 videoDownloadStatus: 'complete',
                 downloadProgress: progress,
@@ -474,74 +531,84 @@ function App() {
         }
     }, [attemptPlay]);
 
-    const displayCatalogStatus = () => {
-        if (videoDownloadStatus === 'pending' && downloadProgress.totalCount > 0) {
-            return `CARICAMENTO: ${downloadProgress.cachedCount}/${downloadProgress.totalCount}`;
-        }
-        return videoDownloadStatus.toUpperCase();
-    };
-
     const handleConnect = () => {
         if (pendingNickname.trim()) {
             const finalNickname = pendingNickname.trim();
             adoptNickname(finalNickname);
             setIsRegistered(true);
         } else {
-            alert('Per favore, inserisci un nickname.');
+            setNicknameMissing(true);
+            nicknameInputRef.current?.focus();
         }
     };
 
     if (!isRegistered) {
         return (
-            <div className="App name-input-screen">
-                <div className="name-input-container">
-                    <h1>Scegli un Nickname</h1>
-                    <input
-                        type="text"
-                        value={pendingNickname}
-                        onChange={(e) => setPendingNickname(e.target.value)}
-                        placeholder="Es: Il tuo nickname"
-                        maxLength={64}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleConnect();
-                        }}
-                    />
-                    <button onClick={handleConnect}>Connetti</button>
+            <div className="App">
+                <div className="name-form">
+                    <h1><label htmlFor="nickname">Come si chiama questo schermo?</label></h1>
+                    <p>La regia lo mostra con questo nome.</p>
+                    <div className="name-row">
+                        <input
+                            id="nickname"
+                            ref={nicknameInputRef}
+                            type="text"
+                            value={pendingNickname}
+                            onChange={(e) => {
+                                setPendingNickname(e.target.value);
+                                setNicknameMissing(false);
+                            }}
+                            placeholder="Es: Palco sinistro"
+                            autoComplete="off"
+                            maxLength={64}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleConnect();
+                            }}
+                        />
+                        <button onClick={handleConnect}>Connetti</button>
+                    </div>
+                    {nicknameMissing && <p className="problem" role="alert">Scrivi un nome per collegare lo schermo.</p>}
                 </div>
             </div>
         );
     }
 
+    const isConnectionLost = status !== 'Connesso' && status !== 'Connessione...';
+    const isQuiet = !!currentVideoFilename && !mediaError && !isInfoRecent;
+
     return (
-        <div className="App" onClick={enterFullscreen} onTouchStart={enterFullscreen} style={{ opacity: opacity }}>
-            <header className="App-header">
-                {currentVideoFilename ? (
-                    <video
-                        key={currentVideoId}
-                        ref={videoRef}
-                        className="fullscreen-video"
-                        onPlaying={handleVideoPlaying}
-                        onPause={handleVideoPause}
-                        onEnded={handleVideoEnded}
-                        onLoadedData={handleLoadedData}
-                        onError={handleVideoError}
-                        muted
-                        loop
-                        controls={false}
-                    />
-                ) : (
-                    <p>Nessun video selezionato. ID Client: {clientId}</p>
-                )}
-                <div className="overlay-info">
-                    <p>Stato: {status}</p>
-                    <p>ID Client: {clientId || 'In attesa...'}</p>
-                    <p>Nickname: {nickname}</p>
-                    <p>Video: {currentVideoFilename || 'Nessuno'}</p>
-                    <p>Catalogo video: <span className={`status-${videoDownloadStatus}`}>{displayCatalogStatus()}</span></p>
-                    {mediaError && <p className="status-error">{mediaError}</p>}
-                    <p>Clicca/Tocca per Fullscreen</p>
-                </div>
-            </header>
+        <div
+            className={`App${currentVideoFilename ? '' : ' is-idle'}${isQuiet ? ' is-quiet' : ''}`}
+            onClick={handleTap}
+            onTouchStart={handleTap}
+            onMouseMove={handleMouseMove}
+            style={{ opacity: opacity }}
+        >
+            {currentVideoFilename && (
+                <video
+                    key={currentVideoId}
+                    ref={videoRef}
+                    className="fullscreen-video"
+                    onPlaying={handleVideoPlaying}
+                    onPause={handleVideoPause}
+                    onEnded={handleVideoEnded}
+                    onLoadedData={handleLoadedData}
+                    onError={handleVideoError}
+                    muted
+                    loop
+                    controls={false}
+                />
+            )}
+            <div className="overlay-info">
+                <h1>{nickname}</h1>
+                <p className={isConnectionLost ? 'problem' : undefined}>{status}</p>
+                <p>{currentVideoFilename || 'In attesa di un video dalla regia'}</p>
+                {videoDownloadStatus === 'pending' && <p>Lettura del catalogo video</p>}
+                {videoDownloadStatus === 'error' && <p className="problem">Catalogo video non letto</p>}
+                {mediaError && <p className="problem">{mediaError}</p>}
+                <p className="screen-id">{clientId || 'ID in attesa'}</p>
+                {!isFullscreen && fullscreenRequest() && <p>Tocca o clicca per lo schermo intero</p>}
+            </div>
         </div>
     );
 }

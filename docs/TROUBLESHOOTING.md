@@ -31,14 +31,14 @@ Then:
 
 ## Autoplay blocked / video doesn't start
 
-**Symptom:** after *Play* the screen shows a still frame or a black screen; the admin shows it as `paused` or `unknown` instead of `playing`, the overlay on the screen shows an error line, and the browser console shows `NotAllowedError` or `Errore play`.
+**Symptom:** after *Play* the screen shows a still frame or a black screen; the admin shows it as *In pausa* or *Stato sconosciuto* instead of *In play*, the overlay on the screen shows an error line, and the browser console shows `NotAllowedError` or `Errore play`.
 
 - Videos are **muted** on purpose (browsers allow muted autoplay). Don't remove `muted` from the `<video>`.
 - **Tap the screen once** after opening the page: it counts as a user gesture (and enters fullscreen); some browsers then allow playback.
 - **Low Power Mode (iOS) / battery saver (Android)** block autoplay: disable them on show devices.
 - A **background tab** or a locked screen pauses the video: keep the page in front and disable auto-lock.
-- The admin shows `playing` only when the browser really started playback (the screen reports it from the `<video>` `playing` event). If `play()` is refused, the screen reports `paused` and shows the browser's message in its overlay.
-- `Errore caricamento video (codice N)` in the overlay (admin: `unknown`): the file could not be loaded or decoded. Check that it still exists on the server, and its format (below).
+- The admin shows *In play* only when the browser really started playback (the screen reports it from the `<video>` `playing` event). If `play()` is refused, the screen reports `paused` and shows the browser's message in its overlay.
+- `Errore caricamento video (codice N)` in the overlay (admin: *Stato sconosciuto*): the file could not be loaded or decoded. Check that it still exists on the server, and its format (below).
 - A screen in a **hidden tab** does not report playback changes: what the admin shows for it may be out of date until the page is visible again.
 - A screen that **reloads or reconnects** gets its video back and resumes playing by itself if it was playing: from the beginning of the file after a reload or if the video had failed, otherwise it goes on from where it is.
 - **Format:** `.mov` (ProRes/HEVC) often doesn't play in Chrome/Android. Re-encode to H.264 MP4:
@@ -53,12 +53,12 @@ Check in this order:
 
 1. **Can the device reach the server?** Open `https://<server-ip>:3000/api/videos` on the device. If it doesn't load: wrong IP, different network, firewall (TCP 3000), or AP/client isolation on the Wi-Fi.
 2. **Certificate accepted** on that address? See [above](#certificate-warning-on-phones-and-tablets).
-3. **Overlay on the screen:** "Stato: Connesso" means the socket is up. With "Errore di connessione" or "Disconnesso" the screen keeps retrying by itself (1 to 10 seconds apart, forever): no reload is needed once the server is reachable again.
+3. **Overlay on the screen** (tap the screen to see it over a video): "Connesso" means the socket is up. With "Errore di connessione" or "Disconnesso" the screen keeps retrying by itself (1 to 10 seconds apart, forever): no reload is needed once the server is reachable again.
 4. **Server log:** each registration logs `Client registrato` or `Client riconnesso`. `registerClient ignorato ... nickname must be a non-empty string` means the stored nickname is broken: clear the site data on the device and type it again.
 5. **Admin out of date:** switch tab and back (the admin asks for a sync), or reload it.
 6. **Duplicate / changing ids:** a device that reconnects takes its id back, after a wait of up to 2 seconds if the server had not noticed the drop yet (log: `... non risponde, sostituito da ...`). A new id is normal for a second window of the same browser, and after clearing the site data. The log line `ID suggerito ... non disponibile` means that the id is in use by a live window, or that the secret presented is not the one stored for that id. A custom screen that sends no `clientSecret` still gets a new id if it reconnects too early; the old record goes to *Disconnesso* after about 45 seconds.
 7. **Nickname with a number added** (`Schermo 1-482`): another connected screen already uses that nickname. Rename one of them by clearing its site data.
-8. **Buttons disabled in the admin** for a screen: they are enabled only while the dashboard itself is connected (*Server: Connesso* at the top) and the screen reports *Catalogo video* **COMPLETE**. **ERROR** means the screen could not read `/api/videos` ([below](#other-problems)): fix the cause and reload the screen.
+8. **Buttons disabled in the admin** for a screen: they are enabled only while the dashboard itself is connected (*Server connesso* at the top) and the screen has read the video list. *Catalogo video non letto* means the screen could not read `/api/videos` ([below](#other-problems)): fix the cause and reload the screen.
 
 To reset a screen's identity: clear the site data for the server's address in the browser (removes `clientId`, `nickname` and `clientSecret` from localStorage).
 
@@ -102,7 +102,7 @@ These apply only if you configured the options in [CONFIGURATION.md](CONFIGURATI
 |---------|-------------|
 | `GET /api/videos` returns 500 | The videos folder doesn't exist or isn't readable: create `server/static/videos` (or fix `VIDEOS_DIR`). |
 | Admin shows "Impossibile leggere la lista video (HTTP 500)"; a screen shows *Catalogo video: ERROR* | Same cause as the line above. Fix it, then reload the admin and the screens. |
-| Admin shows *Server: Disconnesso* and its controls are disabled | The dashboard lost the connection to the server. It reconnects by itself when the server is reachable again. |
+| Admin shows *Server disconnesso* and its commands are disabled | The dashboard lost the connection to the server. It reconnects by itself when the server is reachable again. |
 | Admin shows no videos | The folder is empty or files have an unsupported extension. |
 | `/admin` or `/client` shows an `ENOENT ... index.html` error or a blank page | Frontends not built: run `npm run build:all` (or `npm start`). |
 | Server exits with `EADDRINUSE` | Port 3000 (or `PORT`) is in use: stop the other process or change `PORT`. |

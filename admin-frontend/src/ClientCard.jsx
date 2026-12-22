@@ -1,27 +1,98 @@
 /**
- * @file The card of one client (screen) in the dashboard: its state and its commands.
+ * @file The row of one client (screen) in the dashboard: its state and its commands.
  */
-import React from 'react';
+import React, { useRef } from 'react';
+import { PlayIcon, PauseIcon } from './icons';
 
 /** @typedef {import('./App').ClientState} ClientState */
 /** @typedef {import('./App').VideoInfo} VideoInfo */
 
+/** Text and colour (`state-*` in `App.css`) of each playback state. */
+const PLAYBACK = {
+    playing: ['In play', 'playing'],
+    paused: ['In pausa', 'idle'],
+    ended: ['Finito', 'idle'],
+};
+
+/** Movement, in px, after which a touch is a drag or a scroll and no longer a tap. */
+const TAP_SLOP_PX = 6;
+
 /**
- * @param {ClientState} client
- * @returns {string} The text shown for the video list of a screen.
+ * Handlers of the opacity slider. Browsers move a slider as soon as a finger
+ * lands on it, also when the finger is only scrolling the page: during a show
+ * that would darken a screen by mistake. So a touch counts only once it moves
+ * sideways, or if it ends without moving.
+ *
+ * @param {(opacity: number) => void} onChange
+ * @param {() => void} onRelease
+ * @returns {object} Props for the `<input type="range">`.
  */
-function catalogStatusText({ videoDownloadStatus, downloadProgress }) {
-    if (videoDownloadStatus === 'pending' && downloadProgress?.totalCount > 0) {
-        return `CARICAMENTO: ${downloadProgress.cachedCount}/${downloadProgress.totalCount}`;
+function useFader(onChange, onRelease) {
+    /** Current touch, or the last one if the page scrolled: `held` is the value not applied yet. */
+    const touchRef = useRef(null);
+    const forgetTouch = () => { touchRef.current = null; };
+
+    return {
+        onChange: (e) => {
+            const value = parseFloat(e.target.value);
+            const touch = touchRef.current;
+            if (touch && touch.gesture !== 'drag') touch.held = value;
+            else onChange(value);
+        },
+        onTouchStart: (e) => {
+            const { clientX, clientY } = e.touches[0];
+            touchRef.current = { x: clientX, y: clientY, gesture: 'tap', held: null };
+        },
+        onTouchMove: (e) => {
+            const touch = touchRef.current;
+            if (!touch || touch.gesture !== 'tap') return;
+            const dx = Math.abs(e.touches[0].clientX - touch.x);
+            const dy = Math.abs(e.touches[0].clientY - touch.y);
+            if (Math.max(dx, dy) <= TAP_SLOP_PX) return;
+            touch.gesture = dx > dy ? 'drag' : 'scroll';
+            if (touch.gesture === 'drag' && touch.held !== null) onChange(touch.held);
+        },
+        onTouchEnd: () => {
+            const touch = touchRef.current;
+            if (touch && touch.gesture === 'tap' && touch.held !== null) onChange(touch.held);
+            if (touch && touch.gesture !== 'scroll') forgetTouch();
+            onRelease();
+        },
+        // The browser took the touch to scroll. What the slider still says is ignored.
+        onTouchCancel: () => {
+            if (touchRef.current) touchRef.current.gesture = 'scroll';
+            onRelease();
+        },
+        onMouseDown: forgetTouch,
+        onKeyDown: forgetTouch,
+        onMouseUp: onRelease,
+        onPointerUp: onRelease,
+        onBlur: onRelease,
+    };
+}
+
+/**
+ * The one thing to know about a screen: what stops it from working, if
+ * anything does, else what it is playing.
+ *
+ * @param {ClientState} client
+ * @returns {[text: string, tone: 'playing'|'idle'|'waiting'|'broken']}
+ */
+function screenState({ status, clientVideoStatus, videoDownloadStatus, downloadProgress }) {
+    if (status !== 'Connesso') return ['Disconnesso', 'broken'];
+    if (videoDownloadStatus === 'error') return ['Catalogo video non letto', 'broken'];
+    if (videoDownloadStatus !== 'complete') {
+        const { cachedCount, totalCount } = downloadProgress || {};
+        return [totalCount > 0 ? `Lettura catalogo ${cachedCount}/${totalCount}` : 'Lettura catalogo', 'waiting'];
     }
-    return (videoDownloadStatus || 'pending').toUpperCase();
+    return PLAYBACK[clientVideoStatus] || ['Stato sconosciuto', 'waiting'];
 }
 
 /**
  * @param {object} props
  * @param {ClientState} props.client
  * @param {VideoInfo[]} props.videos
- * @param {string} props.videoId - The video selected on this card, `''` if none.
+ * @param {string} props.videoId - The video selected on this row, `''` if none.
  * @param {number} props.opacity - The value of the slider, 0..1.
  * @param {boolean} props.isConnected - Whether the dashboard is connected to the server.
  * @param {(videoId: string) => void} props.onVideoChange
@@ -31,24 +102,44 @@ function catalogStatusText({ videoDownloadStatus, downloadProgress }) {
  * @returns {JSX.Element}
  */
 function ClientCard({ client, videos, videoId, opacity, isConnected, onVideoChange, onOpacityChange, onOpacityRelease, onCommand }) {
+    const fader = useFader(onOpacityChange, onOpacityRelease);
     const isPlaying = client.clientVideoStatus === 'playing';
     const actionsDisabled = !isConnected || client.videoDownloadStatus !== 'complete';
+    const [stateText, stateTone] = screenState(client);
+    const percent = `${Math.round(opacity * 100)}%`;
+    const faderId = `opacity-${client.clientId}`;
 
     return (
-        <li className="client-item">
-            <h3>ID Client: {client.clientId}</h3>
-            <p>Nickname: {client.nickname}</p>
-            <p>Stato: <span className={`status-${client.status.toLowerCase()}`}>{client.status}</span></p>
-            <p>Video Attuale: {client.currentVideoFilename || 'Nessuno'}</p>
-            <p>Stato Video: <span className={`status-${(client.clientVideoStatus || 'stopped').toLowerCase()}`}>{client.clientVideoStatus || 'Sconosciuto'}</span></p>
-            <p>Catalogo video: {catalogStatusText(client)}
-                {client.videoDownloadStatus === 'complete' && ' ✔'}
-                {client.videoDownloadStatus === 'error' && ' ✖'}
-            </p>
+        <li className={`screen${client.status === 'Connesso' ? '' : ' is-offline'}`}>
+            <div>
+                <h3 title={client.nickname}>{client.nickname}</h3>
+                <p className="screen-meta">
+                    <span className={`state state-${stateTone}`}>{stateText}</span>
+                    {' '}
+                    <span>{client.currentVideoFilename || 'Nessun video'}</span>
+                    {' '}
+                    <span className="screen-id">{client.clientId}</span>
+                </p>
+            </div>
 
-            <div className="client-video-selection">
-                <label>Video Specifico:</label>
+            <div className="fader">
+                <label htmlFor={faderId}>Opacità</label>
+                <input
+                    id={faderId}
+                    type="range"
+                    aria-label={`Opacità di ${client.nickname}`}
+                    min="0" max="1" step="0.01"
+                    value={opacity}
+                    disabled={!isConnected}
+                    style={{ '--level': percent }}
+                    {...fader}
+                />
+                <output htmlFor={faderId}>{percent}</output>
+            </div>
+
+            <div className="load">
                 <select
+                    aria-label={`Video per ${client.nickname}`}
                     value={videoId}
                     onChange={(e) => onVideoChange(e.target.value)}
                     disabled={videos.length === 0}
@@ -57,29 +148,17 @@ function ClientCard({ client, videos, videoId, opacity, isConnected, onVideoChan
                         <option key={video.id} value={video.id}>{video.name}</option>
                     ))}
                 </select>
-            </div>
-
-            <div className="client-opacity-control">
-                <label>Opacità ({Math.round(opacity * 100)}%):</label>
-                <input
-                    type="range"
-                    min="0" max="1" step="0.01"
-                    value={opacity}
-                    disabled={!isConnected}
-                    onChange={(e) => onOpacityChange(parseFloat(e.target.value))}
-                    onMouseUp={onOpacityRelease}
-                    onTouchEnd={onOpacityRelease}
-                    onPointerUp={onOpacityRelease}
-                    onBlur={onOpacityRelease}
-                />
-            </div>
-
-            <div className="client-actions">
                 <button onClick={() => onCommand('changeVideoAndPlay')} disabled={actionsDisabled}>
-                    Carica e Avvia
+                    Carica e avvia
                 </button>
-                <button onClick={() => onCommand(isPlaying ? 'pause' : 'play')} disabled={actionsDisabled}>
-                    {isPlaying ? '⏸ Pausa' : '▶️ Play'}
+                <button
+                    className="play-pause"
+                    aria-label={isPlaying ? 'Pausa' : 'Play'}
+                    title={isPlaying ? 'Pausa' : 'Play'}
+                    onClick={() => onCommand(isPlaying ? 'pause' : 'play')}
+                    disabled={actionsDisabled}
+                >
+                    {isPlaying ? <PauseIcon /> : <PlayIcon />}
                 </button>
             </div>
         </li>

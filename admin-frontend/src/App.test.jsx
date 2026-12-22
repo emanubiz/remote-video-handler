@@ -57,8 +57,8 @@ const click = (element) => fireEvent.click(element);
 const choose = (select, value) => fireEvent.change(select, { target: { value } });
 /** The global video selector is the first one on the page. */
 const globalSelect = () => screen.getAllByRole('combobox')[0];
-/** Queries limited to the card of one screen. */
-const card = (suffix) => within(screen.getByText(`ID Client: client-${suffix}`).closest('li'));
+/** Queries limited to the row of one screen. */
+const card = (suffix) => within(screen.getByText(`client-${suffix}`).closest('li'));
 const slider = (suffix) => card(suffix).getByRole('slider');
 
 /** Renders the dashboard, connected, showing `clients`. */
@@ -75,7 +75,7 @@ const payload = (targetClientId, command, videoId = 'a.mp4', opacity = null) => 
 // ---------------------------------------------------------------------------
 
 describe('login', () => {
-    const tokenField = () => screen.getByLabelText('Token admin:');
+    const tokenField = () => screen.getByLabelText('Token admin');
     const submit = async (value) => {
         fireEvent.change(tokenField(), { target: { value } });
         await act(async () => { click(button('Entra')); });
@@ -103,8 +103,8 @@ describe('login', () => {
         const { socket } = await start();
         await refuse(socket, 'TOO_MANY_CONNECTIONS');
         await server(socket, 'connect_error', new Error('xhr poll error'));
-        expect(screen.queryByLabelText('Token admin:')).toBeNull();
-        expect(screen.getByText('Disconnesso')).toBeTruthy();
+        expect(screen.queryByLabelText('Token admin')).toBeNull();
+        expect(screen.getByText('Server disconnesso')).toBeTruthy();
     });
 
     test('saves the trimmed token and reconnects with it', async () => {
@@ -116,7 +116,7 @@ describe('login', () => {
         expect(sockets[0].closed).toBe(true);
         expect(sockets[1].options.auth).toEqual({ role: 'admin', token: 's3cret' });
         await open(sockets[1]);
-        expect(screen.getByText('Connesso')).toBeTruthy();
+        expect(screen.getByText('Server connesso')).toBeTruthy();
         expect(button('Esci')).toBeTruthy();
     });
 
@@ -150,8 +150,8 @@ describe('login', () => {
         expect(localStorage.getItem('adminToken')).toBeNull();
         expect(socket.closed).toBe(true);
         expect(sockets.at(-1).options.auth).toEqual({ role: 'admin' });
-        expect(screen.queryByText('ID Client: client-1')).toBeNull();
-        expect(screen.getByText('Disconnesso')).toBeTruthy();
+        expect(screen.queryByText('client-1')).toBeNull();
+        expect(screen.getByText('Server disconnesso')).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Esci' })).toBeNull();
     });
 
@@ -165,37 +165,44 @@ describe('login', () => {
 describe('client list', () => {
     test('says when there is no client', async () => {
         await start();
-        expect(screen.getByText('Nessun client connesso.')).toBeTruthy();
+        expect(screen.getByText(`Nessuno schermo collegato. Apri ${ORIGIN}/client sul dispositivo da usare come schermo.`)).toBeTruthy();
     });
 
-    test('shows each client with its state', async () => {
+    test('shows each client with its video and its opacity', async () => {
         await start([
-            client('1', { clientVideoStatus: 'playing', opacity: 0.25 }),
-            client('2', {
-                status: 'Disconnesso', currentVideoId: null, currentVideoFilename: null, clientVideoStatus: undefined,
-                videoDownloadStatus: 'error', opacity: undefined,
-            }),
-            client('3', { videoDownloadStatus: 'pending', downloadProgress: { cachedCount: 1, totalCount: 2 } }),
+            client('1', { opacity: 0.25 }),
+            client('2', { status: 'Disconnesso', currentVideoId: null, currentVideoFilename: null, opacity: undefined }),
         ]);
-        const text = (suffix) => screen.getByText(`ID Client: client-${suffix}`).closest('li').textContent;
-        for (const part of ['Nickname: Schermo 1', 'Stato: Connesso', 'Video Attuale: a.mp4', 'Stato Video: playing',
-            'Catalogo video: COMPLETE ✔', 'Opacità (25%)']) {
-            expect(text('1')).toContain(part);
-        }
-        for (const part of ['Stato: Disconnesso', 'Video Attuale: Nessuno', 'Stato Video: Sconosciuto',
-            'Catalogo video: ERROR ✖', 'Opacità (100%)']) {
-            expect(text('2')).toContain(part);
-        }
-        expect(text('3')).toContain('CARICAMENTO: 1/2');
+        const text = (suffix) => screen.getByText(`client-${suffix}`).closest('li').textContent;
+        for (const part of ['Schermo 1', 'a.mp4', '25%']) expect(text('1')).toContain(part);
+        for (const part of ['Schermo 2', 'Nessun video', '100%']) expect(text('2')).toContain(part);
+        expect(screen.getByText('Schermi collegati: 1 su 2')).toBeTruthy();
+    });
+
+    test.each([
+        ['In play', 'playing', { clientVideoStatus: 'playing' }],
+        ['In pausa', 'idle', { clientVideoStatus: 'paused' }],
+        ['Finito', 'idle', { clientVideoStatus: 'ended' }],
+        ['Stato sconosciuto', 'waiting', { clientVideoStatus: 'unknown' }],
+        ['Stato sconosciuto', 'waiting', { clientVideoStatus: undefined }],
+        ['Lettura catalogo', 'waiting', { videoDownloadStatus: 'pending', downloadProgress: { cachedCount: 0, totalCount: 0 } }],
+        ['Lettura catalogo', 'waiting', { videoDownloadStatus: undefined, downloadProgress: undefined }],
+        ['Lettura catalogo 1/2', 'waiting', { videoDownloadStatus: 'pending', downloadProgress: { cachedCount: 1, totalCount: 2 } }],
+        // What stops a screen comes before what it was playing.
+        ['Catalogo video non letto', 'broken', { clientVideoStatus: 'playing', videoDownloadStatus: 'error' }],
+        ['Disconnesso', 'broken', { status: 'Disconnesso', clientVideoStatus: 'playing', videoDownloadStatus: 'error' }],
+    ])('says "%s" (%s) for %o', async (text, tone, extra) => {
+        await start([client('1', extra)]);
+        expect(card('1').getByText(text).className).toBe(`state state-${tone}`);
     });
 
     test('follows clientListUpdate, ignoring what is not a list', async () => {
         const { socket } = await start([client('1')]);
         await server(socket, 'clientListUpdate', [client('2')]);
-        expect(screen.queryByText('ID Client: client-1')).toBeNull();
-        expect(screen.getByText('ID Client: client-2')).toBeTruthy();
+        expect(screen.queryByText('client-1')).toBeNull();
+        expect(screen.getByText('client-2')).toBeTruthy();
         await server(socket, 'clientListUpdate', { error: 'x' });
-        expect(screen.getByText('ID Client: client-2')).toBeTruthy();
+        expect(screen.getByText('client-2')).toBeTruthy();
     });
 
     test('is asked for over the socket at every connection', async () => {
@@ -208,26 +215,26 @@ describe('client list', () => {
 });
 
 describe('global commands', () => {
-    test('"Play Tutti" and "Pausa Tutti"', async () => {
+    test('"Play tutti" and "Pausa tutti"', async () => {
         const { socket } = await start();
-        click(button('▶️ Play Tutti'));
-        click(button('⏸️ Pausa Tutti'));
+        click(button('Play tutti'));
+        click(button('Pausa tutti'));
         expect(commands(socket)).toEqual([payload('all', 'play'), payload('all', 'pause')]);
     });
 
-    test('"Carica e Avvia su Tutti" sends the chosen video, the first one by default', async () => {
+    test('"Carica e avvia su tutti" sends the chosen video, the first one by default', async () => {
         const { socket } = await start([client('1')]);
-        click(button('Carica e Avvia su Tutti'));
+        click(button('Carica e avvia su tutti'));
         choose(globalSelect(), 'b.mp4');
         // The choice made on one card does not apply to "all".
         choose(card('1').getByRole('combobox'), 'a.mp4');
-        click(button('Carica e Avvia su Tutti'));
+        click(button('Carica e avvia su tutti'));
         expect(commands(socket)).toEqual([payload('all', 'changeVideoAndPlay'), payload('all', 'changeVideoAndPlay', 'b.mp4')]);
     });
 
     test('are disabled until connected and after a disconnection, when nothing is sent', async () => {
         render(<App />);
-        const names = ['▶️ Play Tutti', '⏸️ Pausa Tutti', 'Carica e Avvia su Tutti'];
+        const names = ['Play tutti', 'Pausa tutti', 'Carica e avvia su tutti'];
         names.forEach(name => expect(button(name).disabled).toBe(true));
         await open(sockets[0]);
         names.forEach(name => expect(button(name).disabled).toBe(false));
@@ -239,13 +246,13 @@ describe('global commands', () => {
 });
 
 describe('per-screen commands', () => {
-    test('"Carica e Avvia" sends the video shown on that card', async () => {
+    test('"Carica e avvia" sends the video shown on that card', async () => {
         const { socket } = await start([client('1', { currentVideoId: 'b.mp4' }), client('2')]);
-        click(button('Carica e Avvia', card('1')));
+        click(button('Carica e avvia', card('1')));
         choose(card('2').getByRole('combobox'), 'b.mp4');
-        click(button('Carica e Avvia', card('2')));
+        click(button('Carica e avvia', card('2')));
         choose(card('1').getByRole('combobox'), 'a.mp4');
-        click(button('Carica e Avvia', card('1')));
+        click(button('Carica e avvia', card('1')));
         expect(commands(socket)).toEqual([
             payload('client-1', 'changeVideoAndPlay', 'b.mp4'),
             payload('client-2', 'changeVideoAndPlay', 'b.mp4'),
@@ -257,24 +264,24 @@ describe('per-screen commands', () => {
         const { socket } = await start([client('1', { currentVideoId: 'gone.mp4' }), client('2')]);
         choose(globalSelect(), 'b.mp4');
         expect(card('1').getByRole('combobox').value).toBe('b.mp4');
-        click(button('Carica e Avvia', card('1')));
+        click(button('Carica e avvia', card('1')));
         expect(commands(socket)).toEqual([payload('client-1', 'changeVideoAndPlay', 'b.mp4')]);
 
         // The one chosen on the card disappears: back to the one the screen has.
         choose(card('2').getByRole('combobox'), 'b.mp4');
         api.videos = () => jsonResponse([VIDEOS[0]]);
         await open(socket);
-        click(button('Carica e Avvia', card('2')));
+        click(button('Carica e avvia', card('2')));
         expect(commands(socket).at(-1)).toEqual(payload('client-2', 'changeVideoAndPlay', 'a.mp4'));
     });
 
     test('one button plays or pauses, depending on the screen', async () => {
         const { socket } = await start([client('1'), client('2', { clientVideoStatus: 'playing' })]);
-        click(button('▶️ Play', card('1')));
-        click(button('⏸ Pausa', card('2')));
+        click(button('Play', card('1')));
+        click(button('Pausa', card('2')));
         expect(commands(socket)).toEqual([payload('client-1', 'play'), payload('client-2', 'pause')]);
         await server(socket, 'clientListUpdate', [client('1', { clientVideoStatus: 'playing' })]);
-        expect(button('⏸ Pausa', card('1'))).toBeTruthy();
+        expect(button('Pausa', card('1'))).toBeTruthy();
     });
 
     test('buttons are disabled until the screen has the catalog', async () => {
@@ -284,8 +291,8 @@ describe('per-screen commands', () => {
             client('3', { videoDownloadStatus: 'error' }),
         ]);
         for (const [suffix, disabled] of [['1', false], ['2', true], ['3', true]]) {
-            expect(button('Carica e Avvia', card(suffix)).disabled).toBe(disabled);
-            expect(button('▶️ Play', card(suffix)).disabled).toBe(disabled);
+            expect(button('Carica e avvia', card(suffix)).disabled).toBe(disabled);
+            expect(button('Play', card(suffix)).disabled).toBe(disabled);
             expect(slider(suffix).disabled).toBe(false);
         }
     });
@@ -293,8 +300,8 @@ describe('per-screen commands', () => {
     test('everything on a card is disabled when the server is gone', async () => {
         const { socket } = await start([client('1')]);
         await act(async () => { socket.drop(); });
-        expect(button('Carica e Avvia', card('1')).disabled).toBe(true);
-        expect(button('▶️ Play', card('1')).disabled).toBe(true);
+        expect(button('Carica e avvia', card('1')).disabled).toBe(true);
+        expect(button('Play', card('1')).disabled).toBe(true);
         expect(slider('1').disabled).toBe(true);
     });
 });
@@ -359,7 +366,7 @@ describe('opacity slider', () => {
         await move(0.3);
         await server(socket, 'clientListUpdate', [client('1', { opacity: 0.8 })]);
         expect(slider('1').value).toBe('0.3');
-        expect(card('1').getByText('Opacità (30%):')).toBeTruthy();
+        expect(card('1').getByText('30%')).toBeTruthy();
         await act(() => { fireEvent.pointerUp(slider('1')); });
         expect(slider('1').value).toBe('0.8');
     });
@@ -376,6 +383,58 @@ describe('opacity slider', () => {
         await move(0.5);
         await wait(40);
         expect(commands(socket)).toEqual([opacity(0.5)]);
+    });
+
+    describe('with a finger', () => {
+        const at = (clientX, clientY) => ({ touches: [{ clientX, clientY }], changedTouches: [{ clientX, clientY }] });
+        const values = (socket) => commands(socket).map(({ opacity }) => opacity);
+
+        test('scrolling the page from the slider does not change the opacity', async () => {
+            const { socket } = await start([client('1')]);
+            fireEvent.touchStart(slider('1'), at(100, 100));
+            fireEvent.change(slider('1'), { target: { value: '0.2' } });
+            fireEvent.touchMove(slider('1'), at(102, 120));
+            fireEvent.change(slider('1'), { target: { value: '0.21' } });
+            fireEvent.touchCancel(slider('1'), at(102, 120));
+            fireEvent.change(slider('1'), { target: { value: '0.22' } });
+            fireEvent.blur(slider('1'));
+            expect(values(socket)).toEqual([]);
+            expect(slider('1').value).toBe('1');
+        });
+
+        test('neither does a scroll the browser takes over before any movement is seen', async () => {
+            const { socket } = await start([client('1')]);
+            fireEvent.touchStart(slider('1'), at(100, 100));
+            fireEvent.change(slider('1'), { target: { value: '0.2' } });
+            fireEvent.touchCancel(slider('1'), at(100, 100));
+            expect(values(socket)).toEqual([]);
+        });
+
+        test('a sideways drag and a tap do', async () => {
+            const { socket } = await start([client('1')]);
+            fireEvent.touchStart(slider('1'), at(100, 100));
+            fireEvent.change(slider('1'), { target: { value: '0.2' } });
+            expect(values(socket)).toEqual([]);
+            fireEvent.touchMove(slider('1'), at(120, 103));
+            expect(values(socket)).toEqual([0.2]);
+            fireEvent.change(slider('1'), { target: { value: '0.4' } });
+            fireEvent.touchEnd(slider('1'), at(120, 103));
+            expect(values(socket)).toEqual([0.2, 0.4]);
+
+            fireEvent.touchStart(slider('1'), at(200, 100));
+            fireEvent.change(slider('1'), { target: { value: '0.7' } });
+            fireEvent.touchEnd(slider('1'), at(200, 100));
+            expect(values(socket)).toEqual([0.2, 0.4, 0.7]);
+        });
+
+        test('mouse and keyboard still work after a scroll', async () => {
+            const { socket } = await start([client('1')]);
+            fireEvent.touchStart(slider('1'), at(100, 100));
+            fireEvent.touchCancel(slider('1'), at(100, 100));
+            fireEvent.keyDown(slider('1'), { key: 'ArrowLeft' });
+            fireEvent.change(slider('1'), { target: { value: '0.99' } });
+            expect(values(socket)).toEqual([0.99]);
+        });
     });
 
     test('a waiting value is not sent after unmount', async () => {
@@ -406,8 +465,8 @@ describe('video list', () => {
         await start([client('1')]);
         expect(screen.getByText(`Impossibile leggere la lista video (${reason}).`)).toBeTruthy();
         screen.getAllByRole('combobox').forEach(select => expect(select.disabled).toBe(true));
-        expect(button('Carica e Avvia su Tutti').disabled).toBe(true);
-        expect(button('▶️ Play Tutti').disabled).toBe(false);
+        expect(button('Carica e avvia su tutti').disabled).toBe(true);
+        expect(button('Play tutti').disabled).toBe(false);
     });
 
     test('the message goes away when a later read succeeds', async () => {
@@ -416,7 +475,7 @@ describe('video list', () => {
         api.videos = () => jsonResponse(VIDEOS);
         await open(socket);
         expect(screen.queryByText(/Impossibile leggere/)).toBeNull();
-        expect(button('Carica e Avvia su Tutti').disabled).toBe(false);
+        expect(button('Carica e avvia su tutti').disabled).toBe(false);
     });
 
     test('sends the video the selector shows after the chosen one was removed', async () => {
@@ -425,7 +484,7 @@ describe('video list', () => {
         api.videos = () => jsonResponse([VIDEOS[0]]);
         await open(socket);
         expect(globalSelect().value).toBe('a.mp4');
-        click(button('Carica e Avvia su Tutti'));
+        click(button('Carica e avvia su tutti'));
         expect(commands(socket).at(-1).videoId).toBe('a.mp4');
     });
 });

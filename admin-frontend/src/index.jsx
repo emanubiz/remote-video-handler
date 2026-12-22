@@ -3,7 +3,8 @@
  */
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import './index.css';
+import '@fontsource/barlow-semi-condensed/latin-500.css';
+import '@fontsource/barlow-semi-condensed/latin-600.css';
 import App from './App';
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
