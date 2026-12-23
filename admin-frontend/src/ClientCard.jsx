@@ -14,21 +14,25 @@ const PLAYBACK = {
     ended: ['Finito', 'idle'],
 };
 
-/** Movement, in px, after which a touch is a drag or a scroll and no longer a tap. */
-const TAP_SLOP_PX = 6;
+/** Movement, in px, after which a touch is no longer a tap. */
+const TAP_SLOP_PX = 10;
 
 /**
  * Handlers of the opacity slider. Browsers move a slider as soon as a finger
  * lands on it, also when the finger is only scrolling the page: during a show
- * that would darken a screen by mistake. So a touch counts only once it moves
- * sideways, or if it ends without moving.
+ * that would darken a screen by mistake. So a touch counts only once it clearly
+ * moves sideways, or if it ends without moving.
  *
  * @param {(opacity: number) => void} onChange
  * @param {() => void} onRelease
  * @returns {object} Props for the `<input type="range">`.
  */
 function useFader(onChange, onRelease) {
-    /** Current touch, or the last one if the page scrolled: `held` is the value not applied yet. */
+    /**
+     * The last touch, until the mouse or the keyboard are used. `gesture`:
+     * `tap` (not moved), `unclear` (moved, slanting), `drag`, `scroll`, `ended`.
+     * `held` is the value not applied yet.
+     */
     const touchRef = useRef(null);
     const forgetTouch = () => { touchRef.current = null; };
 
@@ -36,26 +40,38 @@ function useFader(onChange, onRelease) {
         onChange: (e) => {
             const value = parseFloat(e.target.value);
             const touch = touchRef.current;
-            if (touch && touch.gesture !== 'drag') touch.held = value;
-            else onChange(value);
+            if (!touch || touch.gesture === 'drag') {
+                onChange(value);
+            } else if (touch.gesture === 'ended') {
+                // Late: no other release will come to give the slider back to the server.
+                onChange(value);
+                onRelease();
+            } else {
+                touch.held = value;
+            }
         },
+        // `targetTouches`: `touches` also has the fingers elsewhere on the page.
         onTouchStart: (e) => {
-            const { clientX, clientY } = e.touches[0];
+            if (e.targetTouches.length > 1) return;
+            const { clientX, clientY } = e.targetTouches[0];
             touchRef.current = { x: clientX, y: clientY, gesture: 'tap', held: null };
         },
         onTouchMove: (e) => {
             const touch = touchRef.current;
-            if (!touch || touch.gesture !== 'tap') return;
-            const dx = Math.abs(e.touches[0].clientX - touch.x);
-            const dy = Math.abs(e.touches[0].clientY - touch.y);
+            if (!touch || (touch.gesture !== 'tap' && touch.gesture !== 'unclear')) return;
+            const dx = Math.abs(e.targetTouches[0].clientX - touch.x);
+            const dy = Math.abs(e.targetTouches[0].clientY - touch.y);
             if (Math.max(dx, dy) <= TAP_SLOP_PX) return;
-            touch.gesture = dx > dy ? 'drag' : 'scroll';
+            if (dy >= dx) touch.gesture = 'scroll';
+            else touch.gesture = dx >= 2 * dy ? 'drag' : 'unclear';
             if (touch.gesture === 'drag' && touch.held !== null) onChange(touch.held);
         },
         onTouchEnd: () => {
             const touch = touchRef.current;
-            if (touch && touch.gesture === 'tap' && touch.held !== null) onChange(touch.held);
-            if (touch && touch.gesture !== 'scroll') forgetTouch();
+            if (touch) {
+                if (touch.gesture === 'tap' && touch.held !== null) onChange(touch.held);
+                touch.gesture = touch.gesture === 'tap' || touch.gesture === 'drag' ? 'ended' : 'scroll';
+            }
             onRelease();
         },
         // The browser took the touch to scroll. What the slider still says is ignored.
@@ -66,6 +82,7 @@ function useFader(onChange, onRelease) {
         onMouseDown: forgetTouch,
         onKeyDown: forgetTouch,
         onMouseUp: onRelease,
+        onKeyUp: onRelease,
         onPointerUp: onRelease,
         onBlur: onRelease,
     };
@@ -73,19 +90,28 @@ function useFader(onChange, onRelease) {
 
 /**
  * The one thing to know about a screen: what stops it from working, if
- * anything does, else what it is playing.
+ * anything does, else what it is playing. In the first case `detail` adds the
+ * message of the error, or the playback state.
  *
  * @param {ClientState} client
- * @returns {[text: string, tone: 'playing'|'idle'|'waiting'|'broken']}
+ * @returns {{ text: string, tone: 'playing'|'idle'|'waiting'|'broken', detail?: string }}
  */
-function screenState({ status, clientVideoStatus, videoDownloadStatus, downloadProgress }) {
-    if (status !== 'Connesso') return ['Disconnesso', 'broken'];
-    if (videoDownloadStatus === 'error') return ['Catalogo video non letto', 'broken'];
+function screenState({ status, clientVideoStatus, videoDownloadStatus, downloadProgress, error }) {
+    const [playback, playbackTone] = PLAYBACK[clientVideoStatus] || [];
+    if (status !== 'Connesso') {
+        // Only these two are applied by a screen that comes back.
+        const willResume = clientVideoStatus === 'playing' || clientVideoStatus === 'paused';
+        return { text: 'Disconnesso', tone: 'broken', detail: willResume ? `Al ritorno: ${playback.toLowerCase()}` : undefined };
+    }
+    if (videoDownloadStatus === 'error') return { text: 'Catalogo video non letto', tone: 'broken', detail: playback };
+    // The server clears it as soon as the video plays.
+    if (error) return { text: 'Non funziona', tone: 'broken', detail: error };
     if (videoDownloadStatus !== 'complete') {
         const { cachedCount, totalCount } = downloadProgress || {};
-        return [totalCount > 0 ? `Lettura catalogo ${cachedCount}/${totalCount}` : 'Lettura catalogo', 'waiting'];
+        const progress = totalCount > 0 ? ` ${cachedCount}/${totalCount}` : '';
+        return { text: `Lettura catalogo${progress}`, tone: 'waiting', detail: playback };
     }
-    return PLAYBACK[clientVideoStatus] || ['Stato sconosciuto', 'waiting'];
+    return playback ? { text: playback, tone: playbackTone } : { text: 'Stato sconosciuto', tone: 'waiting' };
 }
 
 /**
@@ -104,17 +130,23 @@ function screenState({ status, clientVideoStatus, videoDownloadStatus, downloadP
 function ClientCard({ client, videos, videoId, opacity, isConnected, onVideoChange, onOpacityChange, onOpacityRelease, onCommand }) {
     const fader = useFader(onOpacityChange, onOpacityRelease);
     const isPlaying = client.clientVideoStatus === 'playing';
-    const actionsDisabled = !isConnected || client.videoDownloadStatus !== 'complete';
-    const [stateText, stateTone] = screenState(client);
+    // For a disconnected screen the server keeps the video changes only: it
+    // drops play, pause and opacity.
+    const isOnline = client.status === 'Connesso';
+    const hasCatalog = client.videoDownloadStatus === 'complete';
+    const state = screenState(client);
     const percent = `${Math.round(opacity * 100)}%`;
     const faderId = `opacity-${client.clientId}`;
+    const nameId = `name-${client.clientId}`;
 
     return (
-        <li className={`screen${client.status === 'Connesso' ? '' : ' is-offline'}`}>
+        <li className={`screen${isOnline ? '' : ' is-offline'}`}>
             <div>
-                <h3 title={client.nickname}>{client.nickname}</h3>
+                <h3 id={nameId} title={client.nickname}>{client.nickname}</h3>
                 <p className="screen-meta">
-                    <span className={`state state-${stateTone}`}>{stateText}</span>
+                    <span className={`state state-${state.tone}`}>{state.text}</span>
+                    {' '}
+                    {state.detail && <span>{state.detail}</span>}
                     {' '}
                     <span>{client.currentVideoFilename || 'Nessun video'}</span>
                     {' '}
@@ -129,12 +161,14 @@ function ClientCard({ client, videos, videoId, opacity, isConnected, onVideoChan
                     type="range"
                     aria-label={`Opacità di ${client.nickname}`}
                     min="0" max="1" step="0.01"
+                    aria-valuetext={percent}
                     value={opacity}
-                    disabled={!isConnected}
+                    disabled={!isConnected || !isOnline}
                     style={{ '--level': percent }}
                     {...fader}
                 />
-                <output htmlFor={faderId}>{percent}</output>
+                {/* Not a live region: a fade would be read out step by step. */}
+                <output htmlFor={faderId} aria-live="off">{percent}</output>
             </div>
 
             <div className="load">
@@ -148,15 +182,20 @@ function ClientCard({ client, videos, videoId, opacity, isConnected, onVideoChan
                         <option key={video.id} value={video.id}>{video.name}</option>
                     ))}
                 </select>
-                <button onClick={() => onCommand('changeVideoAndPlay')} disabled={actionsDisabled}>
+                <button
+                    aria-describedby={nameId}
+                    onClick={() => onCommand('changeVideoAndPlay')}
+                    disabled={!isConnected || (isOnline && !hasCatalog)}
+                >
                     Carica e avvia
                 </button>
                 <button
                     className="play-pause"
                     aria-label={isPlaying ? 'Pausa' : 'Play'}
+                    aria-describedby={nameId}
                     title={isPlaying ? 'Pausa' : 'Play'}
                     onClick={() => onCommand(isPlaying ? 'pause' : 'play')}
-                    disabled={actionsDisabled}
+                    disabled={!isConnected || !isOnline || !hasCatalog}
                 >
                     {isPlaying ? <PauseIcon /> : <PlayIcon />}
                 </button>

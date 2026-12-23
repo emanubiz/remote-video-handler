@@ -4,21 +4,21 @@
 
 body {
   margin: 0;
-  background-color: #000; /* Dietro la pagina: abbassando l'opacità si sfuma verso il nero */
+  background-color: #000; /* Behind the page: lowering the opacity fades to black */
   color: #f3f2ee;
   font: 500 16px/1.35 'Barlow Semi Condensed', 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
-  overflow: hidden; /* Nasconde le barre di scorrimento */
+  overflow: hidden;
 }
 
 h1, p {
   margin: 0;
 }
 
-/* `fixed` e non `100vh`: sui telefoni 100vh comprende la barra del browser e
-   la pagina risultava più alta dello schermo visibile. */
+/* `fixed`, not `100vh`: on phones 100vh includes the browser bar, and the page
+   was taller than the visible area. */
 .App {
   position: fixed;
   top: 0;
@@ -26,7 +26,7 @@ h1, p {
   bottom: 0;
   left: 0;
   background-color: #141414;
-  transition: opacity 0.5s ease-in-out; /* Transizione per l'opacità */
+  transition: opacity 0.5s ease-in-out;
 }
 
 .App.is-quiet {
@@ -39,10 +39,10 @@ h1, p {
   left: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover; /* Assicura che il video copra l'intera area */
+  object-fit: cover; /* Fills the screen, cropping the video if the shape differs */
 }
 
-/* Informazioni sullo schermo: in basso a sinistra, sopra il video */
+/* Name and state of the screen: bottom left, over the video */
 
 .overlay-info {
   position: absolute;
@@ -78,7 +78,7 @@ h1, p {
   font-size: 14px;
 }
 
-/* Senza video il nome è grande: si riconosce lo schermo dal fondo della sala */
+/* Without a video the name is large, to be read from the back of the room */
 .is-idle .overlay-info {
   padding: 6vmin;
   background: none;
@@ -92,7 +92,7 @@ h1, p {
   line-height: 1;
 }
 
-/* Scelta del nome. In alto: la tastiera del telefono copre la metà bassa. */
+/* Choice of the name. At the top: the phone keyboard covers the lower half. */
 
 .name-form {
   max-width: 480px;

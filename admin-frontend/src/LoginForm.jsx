@@ -20,13 +20,14 @@ function LoginForm({ message, onSubmit }) {
     return (
         <form className="login" onSubmit={handleSubmit}>
             <h1>Regia</h1>
-            <p>{message}</p>
+            <p id="login-message" role="alert">{message}</p>
             <label htmlFor="admin-token">Token admin</label>
             <div className="login-row">
                 <input
                     id="admin-token"
                     className="text-field"
                     type="password"
+                    aria-describedby="login-message"
                     autoComplete="current-password"
                     autoFocus
                     value={token}

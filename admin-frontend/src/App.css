@@ -11,6 +11,7 @@
     --control: #2d2d2b;
     --control-hover: #3a3a37;
     --line: #333331;
+    --track: #75746e;
     --ink: #f3f2ee;
     --muted: #a5a49e;
     --playing: #62d58f;
@@ -288,15 +289,12 @@ button:focus:not(:focus-visible), input[type='range']:focus:not(:focus-visible) 
     background: currentColor;
 }
 
-/* Server unreachable: the rows show the last known state, not the current one. */
-.is-stale .screen-meta {
-    opacity: 0.55;
-}
-
 .state-playing { color: var(--playing); }
 .state-waiting { color: var(--waiting); }
 .state-broken { color: var(--broken); }
-.is-stale .state { color: var(--muted); }
+
+/* Server unreachable: the rows show the last known state, not the current one. */
+.is-stale .state, .is-stale h3 { color: var(--muted); }
 
 .play-pause {
     padding: 0;
@@ -340,7 +338,7 @@ button:focus:not(:focus-visible), input[type='range']:focus:not(:focus-visible) 
 .fader input::-webkit-slider-runnable-track {
     height: 6px;
     border-radius: 3px;
-    background: linear-gradient(to right, var(--ink) var(--level), var(--control-hover) var(--level));
+    background: linear-gradient(to right, var(--ink) var(--level), var(--track) var(--level));
 }
 
 .fader input::-webkit-slider-thumb {
@@ -357,7 +355,7 @@ button:focus:not(:focus-visible), input[type='range']:focus:not(:focus-visible) 
 .fader input::-moz-range-track {
     height: 6px;
     border-radius: 3px;
-    background: var(--control-hover);
+    background: var(--track);
 }
 
 .fader input::-moz-range-progress {

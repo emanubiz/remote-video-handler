@@ -30,6 +30,9 @@ const SERVER_URL = window.location.origin;
 /** How long the information stays over a video when there is nothing to report. */
 const INFO_VISIBLE_MS = 5000;
 
+/** Movement of the mouse, in px, that shows the information. */
+const MOUSE_SLOP_PX = 5;
+
 /** @returns {Element|null|undefined} The fullscreen element, if any (with vendor fallback). */
 const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
 
@@ -215,12 +218,15 @@ function App() {
 
     /**
      * Browsers also fire `mousemove` when the page changes under a still
-     * pointer: hiding the information would show it again.
+     * pointer: hiding the information would show it again. Nor does a mouse
+     * that only vibrates count.
      */
     const handleMouseMove = useCallback(({ screenX, screenY }) => {
-        const last = pointerRef.current;
+        const from = pointerRef.current;
+        const distance = from ? Math.max(Math.abs(screenX - from.screenX), Math.abs(screenY - from.screenY)) : 0;
+        if (from && distance < MOUSE_SLOP_PX) return;
         pointerRef.current = { screenX, screenY };
-        if (last && (last.screenX !== screenX || last.screenY !== screenY)) showInfo();
+        if (from) showInfo();
     }, [showInfo]);
 
     const handleTap = useCallback(() => {

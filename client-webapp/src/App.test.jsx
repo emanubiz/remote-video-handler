@@ -614,7 +614,9 @@ describe('information over the video', () => {
         move(10);
         move(10);
         expect(isQuiet()).toBe(true);
-        move(11);
+        move(12);
+        expect(isQuiet(), 'a vibration').toBe(true);
+        move(16);
         expect(isQuiet()).toBe(false);
     });
 
@@ -624,6 +626,23 @@ describe('information over the video', () => {
         await act(async () => { fireEvent.error(video()); });
         await wait(60000);
         expect(isQuiet()).toBe(false);
+        await act(async () => { fireEvent.playing(video()); });
+        expect(isQuiet()).toBe(true);
+    });
+
+    test('is shown for 5 s from when the nickname is given, not from when the page opened', async () => {
+        vi.useFakeTimers();
+        render(<App />);
+        await wait(60000);
+        fireEvent.change(screen.getByPlaceholderText('Es: Palco sinistro'), { target: { value: 'Uno' } });
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connetti' })); });
+        const socket = sockets.at(-1);
+        await act(async () => { socket.open(); });
+        await command(socket, 'updateState', { clientId: 'client-1', nickname: 'Uno', videoId: 'a.mp4', videoFilename: 'a.mp4', opacity: 1, clientVideoStatus: 'paused' });
+        await wait(4000);
+        expect(isQuiet()).toBe(false);
+        await wait(1000);
+        expect(isQuiet()).toBe(true);
     });
 
     test('stays while there is no video', async () => {

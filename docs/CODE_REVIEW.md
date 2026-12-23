@@ -220,8 +220,8 @@ Besides the [open issues](#open-issues) above (CR-10, the last P1, was fixed lat
 
 - `playback.test.js` does not wait for the bridge to reconnect before asserting that no cue was replayed (see above), and no automated test covers the two React apps (CR-44).
 - A screen in a hidden tab does not report playback changes (`document.hidden`), so the admin can show an old playback status for it.
-- The `error` reported by a screen is not shown in the admin (it was also never cleared: fixed in the [code quality review](#code-quality)).
-- A screen fetches the video list once per page load: after a failed fetch (*Catalogo video: ERROR*) it has to be reloaded.
+- The `error` reported by a screen was not shown in the admin, and never cleared: fixed in the [code quality review](#code-quality) and in the [redesign](#redesign-review).
+- A screen fetches the video list once per page load: after a failed fetch (*Catalogo video non letto*) it has to be reloaded.
 - A bridge refused by the server (`ADMIN_AUTH_*`) stays alive without reconnecting, so the container supervision does not notice it.
 - Outside Docker (`npm start`) nothing stops or restarts the other process when one of the two dies.
 
@@ -429,7 +429,7 @@ It found one problem, already in the old build and now fixed: **CR-45** (P3), lo
 A Redmi Note 11 Pro 5G with Firefox 160 for Android, over Wi-Fi, against a server with its own state and certificate. Checked with screenshots and with the client list read from the PC:
 
 - registration, play, pause, change of video, and opacity down to full black;
-- the browser closed and reopened, the Wi-Fi off for 15 seconds, 70 seconds in the background, the server stopped for 20: the screen always comes back by itself with the same id and video, with no duplicate. A command sent while it was away is applied when it returns;
+- the browser closed and reopened, the Wi-Fi off for 15 seconds, 70 seconds in the background, the server stopped for 20: the screen always comes back by itself with the same id and video, with no duplicate. A change of video sent while it was away is applied when it returns;
 - fullscreen with a tap, and rotation.
 
 It found that the page of the screen was taller than the visible area (`100vh` includes the browser bar): the content was cut at the top, with a black strip at the bottom. Fixed in the redesign.
@@ -447,7 +447,7 @@ Same commands, same protocol; what changed is the page.
 
 | Page | Before | Now |
 |------|--------|-----|
-| Admin | Nested cards: on a phone one screen took most of the height, and the first command came almost halfway down the page. | One row per screen, in the same columns as the global commands. These stay in sight: at the top, or at the bottom under the thumb in narrow windows. |
+| Admin | Nested cards: on a phone one screen took most of the height, and the first command came almost halfway down the page. | One row per screen, in the same columns as the global commands. These stay in sight: at the top, or at the bottom under the thumb in narrow windows (not in windows under 480 px of height, such as a phone held sideways). |
 | Admin | All the buttons looked the same, with emoji that change from device to device. | One white button, *Carica e avvia su tutti*; the icons are drawn. |
 | Admin | Title of the card: the id. State spread over four lines, partly in English. | Title: the nickname. One state, the one that matters: what stops the screen, else what it is playing. |
 | Admin | With the server unreachable, the old states looked current. | The rows are dimmed. The count of connected screens is new. |
@@ -455,3 +455,27 @@ Same commands, same protocol; what changed is the page.
 | Screen | The phone keyboard covered *Connetti*; an empty name opened an `alert`. | Form at the top, message in the page. |
 
 **Verification:** `npm test`; the script of the [run in real browsers](#browser-run), with the new texts, on Chrome 159 and Edge 159: 40 checks, all passing (the comparison with the old build no longer applies). No horizontal scrolling and no control under 44 px from 320 to 1920 px wide. On the phone above: the commands of the admin used by touch on a real screen (load, play, pause, opacity), and the screen in fullscreen.
+
+<a id="redesign-review"></a>
+### Review of the redesign
+
+Read by another model (Claude Mythos), every finding then checked in the code. Fixed:
+
+| Where | Problem | Fix |
+|-------|---------|-----|
+| Admin, docs | [DEPLOYMENT.md](DEPLOYMENT.md#during-the-show) said that every command sent to a disconnected screen is applied when it comes back. The server keeps the changes of video only: play, pause and opacity were dropped, with their controls enabled. | Docs corrected. Those controls are disabled, *Carica e avvia* is always enabled (after a restart of the server it was not), and the row says how the screen will resume. |
+| Admin | A video that did not load was *Stato sconosciuto*; one the browser refused to play was *In pausa*, like a normal pause. | *Non funziona*, in red, with the message. The server also clears the `error` when the screen registers again or gets a video, so an old one is not shown. |
+| Admin | A screen with its catalog unread or not yet read did not say whether it was playing. | Shown next to the state. |
+| Admin, slider | With a finger resting elsewhere on the page the fade became a jump, and two sliders used together disturbed each other. | Only the finger on that slider counts. |
+| Admin, slider | A scroll that began slightly sideways could still change the opacity. | A drag must be clearly horizontal (at least twice as much as vertical). A movement that stays slanting does nothing. |
+| Admin, slider | If the screen or the server went away during a drag, the slider could stay on the local value; from the keyboard it did until the focus moved. | It follows the server again. |
+| Admin | Dimmed rows, and the empty part of the slider, had too little contrast (about 3.1:1 and 1.6:1). | Dimmed by colour only, 7.4:1; the slider is about 3.9:1. |
+| Admin | Screen readers: every step of a fade read out, buttons without the name of their screen, login refusals not announced. | Fixed. |
+| Admin | Opened on `localhost`, the empty list suggested `https://localhost:3000/client` for the other devices. | It asks for the IP of the computer. |
+| Screen | A mouse that vibrated by one pixel showed the information to the audience. | It takes 5 pixels. |
+
+**Left as they are:** on phones 320 px wide the video selector of a row shows about five characters; records of old screens stay in the list ([external reviews](#external-reviews)).
+
+**Verification:** `npm test`; the script in real browsers again, 40 checks out of 40 on Chrome 159 and Edge 159; the touch gestures on the slider (scrolls, slanting scroll, tap, drags) in Chrome with emulated touch, and with Firefox on the phone above. Chrome ends a scroll with `touchend` and Firefox can end it with `touchcancel`: both are covered by the tests.
+
+**Open:** two integration tests failed once each, in different runs, and never again: *client: page, API, videos...* (`frontend.test.js`, while other programs were loading the computer) and *a session id obtained without an Origin...* (`security.test.js`). The error messages were not kept, and the cause is not known. Afterwards the integration tests passed 8 times out of 8.

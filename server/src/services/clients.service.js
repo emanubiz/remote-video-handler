@@ -296,6 +296,8 @@ const registerClient = (clientId, socketId, nickname) => {
         known.socketId = socketId;
         known.status = STATUS.CONNECTED;
         known.nickname = nickname;
+        // It tries again, and reports again if it still does not work.
+        if (known.error) known.error = null;
         refreshClientVideo(known, videos);
     }
     changed();
@@ -373,6 +375,7 @@ const handleAdminCommand = (targetClientId, command, videoId, opacity) => {
             client.currentVideoId = videoToPlay.id;
             client.currentVideoFilename = videoToPlay.filename;
             client.clientVideoStatus = command === 'changeVideoAndPlay' ? 'playing' : 'paused';
+            if (client.error) client.error = null;
         }
         if (command === 'setOpacity') {
             client.opacity = opacity;

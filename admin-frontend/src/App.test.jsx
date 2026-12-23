@@ -191,9 +191,36 @@ describe('client list', () => {
         // What stops a screen comes before what it was playing.
         ['Catalogo video non letto', 'broken', { clientVideoStatus: 'playing', videoDownloadStatus: 'error' }],
         ['Disconnesso', 'broken', { status: 'Disconnesso', clientVideoStatus: 'playing', videoDownloadStatus: 'error' }],
+        ['Non funziona', 'broken', { clientVideoStatus: 'unknown', error: 'codice 4' }],
+        ['Non funziona', 'broken', { clientVideoStatus: 'paused', error: 'autoplay' }],
+        ['Catalogo video non letto', 'broken', { videoDownloadStatus: 'error', error: 'HTTP 500' }],
+        ['Disconnesso', 'broken', { status: 'Disconnesso', error: 'codice 4' }],
     ])('says "%s" (%s) for %o', async (text, tone, extra) => {
         await start([client('1', extra)]);
         expect(card('1').getByText(text).className).toBe(`state state-${tone}`);
+    });
+
+    test.each([
+        ['Al ritorno: in play', { status: 'Disconnesso', clientVideoStatus: 'playing' }],
+        ['Al ritorno: in pausa', { status: 'Disconnesso', clientVideoStatus: 'paused' }],
+        ['In play', { clientVideoStatus: 'playing', videoDownloadStatus: 'error' }],
+        ['In pausa', { clientVideoStatus: 'paused', videoDownloadStatus: 'pending' }],
+        ['codice 4', { clientVideoStatus: 'unknown', error: 'codice 4' }],
+    ])('adds "%s" for %o', async (text, extra) => {
+        await start([client('1', extra)]);
+        expect(card('1').getByText(text).classList.contains('state')).toBe(false);
+    });
+
+    test('marks the screens that are gone, and every row while the server is', async () => {
+        const { socket } = await start([client('1'), client('2', { status: 'Disconnesso' })]);
+        const isOffline = (suffix) => screen.getByText(`client-${suffix}`).closest('li').classList.contains('is-offline');
+        expect([isOffline('1'), isOffline('2')]).toEqual([false, true]);
+        const isStale = () => screen.getByRole('main').classList.contains('is-stale');
+        expect(isStale()).toBe(false);
+        await act(async () => { socket.drop(); });
+        expect(isStale()).toBe(true);
+        await open(socket);
+        expect(isStale()).toBe(false);
     });
 
     test('follows clientListUpdate, ignoring what is not a list', async () => {
@@ -297,6 +324,20 @@ describe('per-screen commands', () => {
         }
     });
 
+    test('a disconnected screen only takes the command the server keeps for it', async () => {
+        const { socket } = await start([
+            client('1', { status: 'Disconnesso' }),
+            // As restored after a restart of the server.
+            client('2', { status: 'Disconnesso', videoDownloadStatus: 'pending' }),
+        ]);
+        for (const suffix of ['1', '2']) {
+            expect(button('Play', card(suffix)).disabled).toBe(true);
+            expect(slider(suffix).disabled).toBe(true);
+            click(button('Carica e avvia', card(suffix)));
+        }
+        expect(commands(socket)).toEqual([payload('client-1', 'changeVideoAndPlay'), payload('client-2', 'changeVideoAndPlay')]);
+    });
+
     test('everything on a card is disabled when the server is gone', async () => {
         const { socket } = await start([client('1')]);
         await act(async () => { socket.drop(); });
@@ -371,6 +412,32 @@ describe('opacity slider', () => {
         expect(slider('1').value).toBe('0.8');
     });
 
+    test.each([
+        ['the screen', async (socket) => {
+            await server(socket, 'clientListUpdate', [client('1', { status: 'Disconnesso', opacity: 0.8 })]);
+            await server(socket, 'clientListUpdate', [client('1', { opacity: 0.8 })]);
+        }],
+        ['the server', async (socket) => {
+            await act(async () => { socket.drop(); });
+            await open(socket);
+            await server(socket, 'clientListUpdate', [client('1', { opacity: 0.8 })]);
+        }],
+    ])('follows the server again if %s goes away during a drag', async (who, leaveAndReturn) => {
+        const { socket } = await start([client('1')]);
+        await move(0.3);
+        await leaveAndReturn(socket);
+        expect(slider('1').value).toBe('0.8');
+    });
+
+    test('from the keyboard follows the server again when the key is released', async () => {
+        const { socket } = await start([client('1')]);
+        fireEvent.keyDown(slider('1'), { key: 'ArrowLeft' });
+        await move(0.99);
+        fireEvent.keyUp(slider('1'), { key: 'ArrowLeft' });
+        await server(socket, 'clientListUpdate', [client('1', { opacity: 0.4 })]);
+        expect(slider('1').value).toBe('0.4');
+    });
+
     test('still works if the token changes during a drag', async () => {
         localStorage.setItem('adminToken', 'kept');
         await withFakeClock();
@@ -386,7 +453,12 @@ describe('opacity slider', () => {
     });
 
     describe('with a finger', () => {
-        const at = (clientX, clientY) => ({ touches: [{ clientX, clientY }], changedTouches: [{ clientX, clientY }] });
+        /** One finger on the slider; `others` are elsewhere on the page. */
+        const at = (clientX, clientY, others = []) => {
+            const finger = { clientX, clientY };
+            return { touches: [...others, finger], targetTouches: [finger], changedTouches: [finger] };
+        };
+        const change = (value) => fireEvent.change(slider('1'), { target: { value } });
         const values = (socket) => commands(socket).map(({ opacity }) => opacity);
 
         test('scrolling the page from the slider does not change the opacity', async () => {
@@ -427,12 +499,71 @@ describe('opacity slider', () => {
             expect(values(socket)).toEqual([0.2, 0.4, 0.7]);
         });
 
-        test('mouse and keyboard still work after a scroll', async () => {
+        // Browsers that keep sending touch events while the page scrolls.
+        test('neither does a scroll that ends with touchend; the next tap works', async () => {
+            const { socket } = await start([client('1')]);
+            fireEvent.touchStart(slider('1'), at(100, 100));
+            change('0.2');
+            fireEvent.touchMove(slider('1'), at(102, 120));
+            change('0.21');
+            fireEvent.touchEnd(slider('1'), at(102, 120));
+            change('0.22');
+            expect(values(socket)).toEqual([]);
+            fireEvent.touchStart(slider('1'), at(100, 100));
+            change('0.5');
+            fireEvent.touchEnd(slider('1'), at(100, 100));
+            expect(values(socket)).toEqual([0.5]);
+        });
+
+        test('a movement at first slanting is decided by how it goes on', async () => {
+            const { socket } = await start([client('1')]);
+            const slanting = () => {
+                fireEvent.touchStart(slider('1'), at(100, 100));
+                change('0.3');
+                fireEvent.touchMove(slider('1'), at(111, 108));
+                expect(values(socket)).toEqual([]);
+            };
+            slanting();
+            fireEvent.touchMove(slider('1'), at(114, 140));
+            fireEvent.touchEnd(slider('1'), at(114, 140));
+            expect(values(socket)).toEqual([]);
+
+            // Never decided: not a tap either.
+            slanting();
+            fireEvent.touchEnd(slider('1'), at(111, 108));
+            expect(values(socket)).toEqual([]);
+
+            slanting();
+            fireEvent.touchMove(slider('1'), at(130, 110));
+            expect(values(socket)).toEqual([0.3]);
+        });
+
+        test('a finger resting elsewhere does not matter', async () => {
+            const { socket } = await start([client('1')]);
+            const resting = [{ clientX: 10, clientY: 500 }];
+            fireEvent.touchStart(slider('1'), at(100, 100, resting));
+            change('0.2');
+            fireEvent.touchMove(slider('1'), at(125, 102, resting));
+            expect(values(socket)).toEqual([0.2]);
+        });
+
+        test('a value that comes just after the release does not hold the slider', async () => {
+            const { socket } = await start([client('1')]);
+            fireEvent.touchStart(slider('1'), at(100, 100));
+            fireEvent.touchMove(slider('1'), at(125, 100));
+            fireEvent.touchEnd(slider('1'), at(125, 100));
+            change('0.6');
+            expect(values(socket)).toEqual([0.6]);
+            await server(socket, 'clientListUpdate', [client('1', { opacity: 0.8 })]);
+            expect(slider('1').value).toBe('0.8');
+        });
+
+        test.each(['mouseDown', 'keyDown'])('%s takes over after a scroll', async (event) => {
             const { socket } = await start([client('1')]);
             fireEvent.touchStart(slider('1'), at(100, 100));
             fireEvent.touchCancel(slider('1'), at(100, 100));
-            fireEvent.keyDown(slider('1'), { key: 'ArrowLeft' });
-            fireEvent.change(slider('1'), { target: { value: '0.99' } });
+            fireEvent[event](slider('1'));
+            change('0.99');
             expect(values(socket)).toEqual([0.99]);
         });
     });

@@ -32,6 +32,7 @@ import './App.css';
  * @property {'playing'|'paused'|'ended'|'unknown'} clientVideoStatus
  * @property {'pending'|'complete'|'error'|'not_supported'} videoDownloadStatus
  * @property {{ cachedCount: number, totalCount: number }} downloadProgress
+ * @property {string|null} [error] - Why its video does not work, if so.
  */
 
 /**
@@ -44,6 +45,16 @@ import './App.css';
 // Same origin as the page: the admin is served by the server it talks to (in
 // development the Vite dev server proxies to it, see `vite.shared.mjs`).
 const SERVER_URL = window.location.origin;
+
+/**
+ * What to open on a device to make it a screen. `localhost` would be the device itself.
+ */
+const CLIENT_URL = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+    ? `${window.location.protocol}//<IP di questo computer>:${window.location.port}/client`
+    : `${SERVER_URL}/client`;
+
+/** @param {ClientState} client */
+const isOnline = (client) => client.status === 'Connesso';
 
 /** `localStorage` key of the admin token. */
 const TOKEN_STORAGE_KEY = 'adminToken';
@@ -89,6 +100,7 @@ const storeToken = (token) => {
  * load+play it on all clients. Then one row per client: status, opacity slider
  * (throttled with trailing emit), video selector, "Carica e avvia" and
  * play/pause (enabled once the client reports `videoDownloadStatus === 'complete'`).
+ * A disconnected client only takes "Carica e avvia", which the server keeps for it.
  *
  * @returns {JSX.Element}
  */
@@ -162,11 +174,19 @@ function App() {
         socket.on('disconnect', () => {
             console.log('[ADMIN] Disconnesso dal server Socket.IO');
             setIsConnected(false);
+            setPendingOpacities({});
         });
 
         socket.on('clientListUpdate', (updatedClients) => {
             if (Array.isArray(updatedClients)) {
                 setClients(updatedClients);
+                // The slider of a screen that is gone gets disabled, and the end
+                // of a drag may never come: from now on it follows the server.
+                const online = new Set(updatedClients.filter(isOnline).map(({ clientId }) => clientId));
+                setPendingOpacities(prev => {
+                    const kept = Object.entries(prev).filter(([clientId]) => online.has(clientId));
+                    return kept.length === Object.keys(prev).length ? prev : Object.fromEntries(kept);
+                });
             }
         });
 
@@ -285,7 +305,7 @@ function App() {
         setClientSelectedVideos(prev => ({ ...prev, [clientId]: videoId }));
     };
 
-    const connectedCount = clients.filter(client => client.status === 'Connesso').length;
+    const connectedCount = clients.filter(isOnline).length;
 
     if (authError) return <LoginForm message={AUTH_MESSAGES[authError]} onSubmit={handleLogin} />;
 
@@ -343,7 +363,7 @@ function App() {
                     {clients.length > 0 && <span aria-hidden="true">Video da caricare</span>}
                 </div>
                 {clients.length === 0 ? (
-                    <p className="empty">Nessuno schermo collegato. Apri {SERVER_URL}/client sul dispositivo da usare come schermo.</p>
+                    <p className="empty">Nessuno schermo collegato. Apri {CLIENT_URL} sul dispositivo da usare come schermo.</p>
                 ) : (
                     <ul className="screens">
                         {clients.map(client => {

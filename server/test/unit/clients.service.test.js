@@ -121,6 +121,20 @@ describe('registration', () => {
         assert.equal(client.error, null);
     });
 
+    test('the error of a screen is forgotten when it registers again or gets a video', () => {
+        const { service } = setup();
+        const client = service.registerClient('client-1', 's1', 'uno');
+        const fail = () => service.updateClientStatus('client-1', { clientVideoStatus: 'unknown', error: 'guasto' });
+        fail();
+        service.registerClient('client-1', 's2', 'uno');
+        assert.equal(client.error, null);
+        fail();
+        service.handleAdminCommand('client-1', 'pause', null, null);
+        assert.equal(client.error, 'guasto', 'still not working');
+        service.handleAdminCommand('client-1', 'changeVideo', 'b.mp4', null);
+        assert.equal(client.error, null);
+    });
+
     test('id and file name of the video are always of the same video', () => {
         const { service } = setup();
         service.registerClient('client-1', 's1', 'uno');
